@@ -1,0 +1,430 @@
+# yaml-language-server: $schema=https://modelith.sh/schema/domain-model/v1.json
+kind: DomainModel
+version: v1
+title: Teaching Relationships
+description: >-
+  Who teaches, coaches or parents whom on Khan Academy: classrooms and their
+  teachers and students, coaching relationships, parents and the children
+  they manage, the approval an under-age student needs, the requests and
+  invitations that create relationships. Implemented by the webapp
+  `coaches` service. Accounts and computed roles come from Identity and
+  accounts; district roster records from District partnerships. Which
+  teacher classroom features a person is given is in Teacher feature
+  access. Left out on
+  purpose: actionable insights, classroom progress, live activities and the
+  Mastery Tower game, which are classroom activities rather than
+  relationships.
+
+imports:
+  - scope: identity
+    path: ./identity-and-accounts.modelith.yaml
+  - scope: partnerships
+    path: ./district-partnerships.modelith.yaml
+
+glossary:
+  Teacher: "A person teaching a classroom: any account in its list of teachers. A classroom has no primary teacher."
+  Student: "An account enrolled in a classroom as a learner."
+  Coach: "The account on the coaching side of a coaching relationship: a teacher, a parent, or anyone else a learner has accepted as a coach."
+  Coachee: "The account on the learner side of a coaching relationship."
+  Owner: "The account a classroom belongs to: its founding teacher for older classrooms, otherwise its first teacher. A classroom with no teachers has no owner."
+  ManagingParent: "The one parent who manages a child's account, usually the parent who created it."
+  Parent: "Any account with a parent coaching relationship to a child, managing or not."
+  PendingParent: "A parent known only by email address, who has not yet signed up or linked their account."
+  Child: "An account with at least one parent."
+  ChildAssignmentsClass: "A classroom a parent creates to assign content to their own child. Being phased out: the parent revamp, due February 2027, drops the distinction and treats these like any other classroom, without deleting them."
+  GoogleClassroomTeacher: "A teacher of any classroom, including a ChildAssignmentsClass, whose roster is synced from Google Classroom. Counting every kind of classroom is the intended meaning; the GraphQL field that leaves ChildAssignmentsClass classrooms out is the older one."
+  DistrictSyncedClass: "A classroom whose students and teachers are kept in step with a district roster, so they cannot be changed by hand or by class code."
+  SignupCode: "The eight-character code a student enters to join a classroom."
+  KhanStaff: "Khan Academy employees, and service-to-service calls made on their behalf, such as from the districts service."
+
+enums:
+  CoachType:
+    description: "The kinds of coaching one relationship can carry; a relationship may carry both."
+    values:
+      - name: teacher
+        definition: "The coach teaches or tutors the coachee, in a classroom or outside one."
+      - name: parent
+        definition: "The coach is the coachee's parent."
+  ApprovalSource:
+    description: "What approved an under-age student's account."
+    values:
+      - name: coach
+        definition: "A teacher, implicitly, when the student joined their class."
+      - name: parent
+        definition: "The student's parent."
+      - name: district
+        definition: "The student's district."
+      - name: turned_13
+        definition: "The student reached the age gate."
+  RosterMethod:
+    description: "How a coaching relationship was created. Recorded for analytics only."
+    values:
+      - name: manually_add_coach
+        definition: "The learner added the coach."
+      - name: clever
+        definition: "Synced from Clever."
+      - name: email_invitation
+        definition: "An email invitation was accepted."
+      - name: import_google_classroom
+        definition: "Imported from Google Classroom."
+      - name: join_code
+        definition: "The student joined with a class code."
+      - name: learnstorm_email_invitation
+        definition: "A LearnStorm email invitation. Historical."
+      - name: parent
+        definition: "A parent linked or created the child."
+      - name: support
+        definition: "Support created it."
+      - name: unknown
+        definition: "Not recorded."
+entities:
+  Classroom:
+    definition: >-
+      A class on Khan Academy: a name, a list of teachers, a list of
+      students and a `SignupCode`. It has no primary teacher; its `Owner` is
+      worked out from its teachers. It may have its roster synced from a
+      Google Classroom class, kept in step with a district roster (a
+      `DistrictSyncedClass`), or be a parent's `ChildAssignmentsClass`.
+      Assigning Khan Academy content to a Google Classroom class is a
+      separate feature, unrelated to roster sync, and is not modelled
+      here. The code calls it Classroom, stored as StudentList.
+    relationships:
+      - entity: identity.KhanAccount
+        cardinality: "n:n"
+        role: "`Teacher`"
+        note: "Possibly none."
+      - entity: identity.KhanAccount
+        cardinality: "n:n"
+        role: "`Student`"
+      - entity: partnerships.RosteredClassroom
+        cardinality: "1:0..1"
+        note: "The district's record of the class, for a `DistrictSyncedClass` or a class upgraded into one."
+    invariants:
+      - id: classroom-name-valid
+        statement: >-
+          A `Classroom`'s name is not blank and is at most 100 characters,
+          and no two of a teacher's classrooms share a name: a duplicate gets
+          a number added when the classroom is created, and a rename to a
+          duplicate is refused.
+      - id: classroom-limit-per-teacher
+        statement: >-
+          A `Teacher` teaches at most 100 `Classroom` records, counting those
+          they co-teach.
+      - id: student-limit-per-classroom
+        statement: >-
+          A `Classroom` has at most 200 students. Adding a coach through a
+          full class still creates the `CoachingRelationship` and only
+          refuses the class join; this was intended, so the coach keeps
+          access, but whether to keep it is undecided.
+      - id: signup-code-unique
+        statement: >-
+          Each `Classroom` has a `SignupCode` of eight characters, avoiding
+          look-alike letters and digits, that no other `Classroom` has and
+          that spells nothing offensive.
+      - id: owner-from-teachers
+        statement: >-
+          A `Classroom`'s `Owner` is its founding teacher if it is an older
+          classroom that records one, otherwise its first teacher; it has
+          none if it has no teachers.
+      - id: founder-stays
+        statement: >-
+          The founding teacher of an older `Classroom` cannot be removed
+          from its teachers.
+      - id: students-coached-by-every-teacher
+        statement: >-
+          Every `Student` of a `Classroom` has a `CoachingRelationship` of
+          type teacher with each of its teachers.
+      - id: synced-class-closed-to-codes
+        statement: >-
+          No one can join a `DistrictSyncedClass` with its `SignupCode`, and
+          its students cannot be removed by hand.
+      - id: co-teachers-added-by-staff
+        statement: >-
+          Only `KhanStaff` can add a co-teacher to a `Classroom`.
+      - id: google-classroom-single-teacher
+        statement: >-
+          A `Classroom` linked to Google Classroom is linked by a teacher who
+          is not under the age gate, gains students from it but never loses
+          them through it, and loses the link when a teacher is removed,
+          since Google classes have no co-teachers here.
+      - id: child-assignments-class-limits
+        statement: >-
+          A parent has at most 10 `ChildAssignmentsClass` classrooms and
+          must have a child to create one. Until their families rollout is
+          on, each holds only one child, who is in no district class.
+      - id: deleting-classroom-keeps-relationships
+        statement: >-
+          Deleting a `Classroom` removes it from every request, invitation
+          and `CoachingRelationship` that names it, but the relationships
+          themselves remain.
+
+  CoachingRelationship:
+    definition: >-
+      The bond between one `Coach` and one `Coachee`, which lets the coach
+      see the coachee's progress. One relationship covers every way the two
+      are connected: it may be of type teacher, parent or both, and lists
+      the classrooms that connect them. The code calls it CoachCoacheePair.
+    attributes:
+      - name: types
+        type: CoachType
+        description: "One or both of teacher and parent."
+      - name: rosterMethod
+        type: RosterMethod
+    relationships:
+      - entity: identity.KhanAccount
+        cardinality: "n:1"
+        role: "`Coach`"
+      - entity: identity.KhanAccount
+        cardinality: "n:1"
+        role: "`Coachee`"
+      - entity: Classroom
+        cardinality: "n:n"
+        note: "The classrooms through which the coach teaches the coachee; may be none."
+    invariants:
+      - id: one-relationship-per-pair
+        statement: >-
+          There is at most one `CoachingRelationship` for any `Coach` and
+          `Coachee`, whatever types it carries. Removing a coach deletes
+          the whole relationship, so a parent who is also a teacher loses
+          both types at once when the coachee side removes them, though
+          the teacher side never removes a parent. This follows the
+          inconsistent ways the frontend lets people manage coaches, and is
+          due to be revisited.
+      - id: coach-above-age-gate
+        statement: >-
+          The `Coach` of a `CoachingRelationship` is not under the age gate.
+      - id: coachee-consents-to-coaches
+        statement: >-
+          A `CoachingRelationship` can be added only if the `Coachee` may
+          change their coaches, or their parent has turned that off but the
+          `Coach` shares a .org or .edu email domain with them. Being a
+          student does not stop an account from coaching another.
+      - id: self-coaching-allowed
+        statement: >-
+          An account may coach itself, and a `Teacher` may join their own
+          `Classroom` as a `Student`.
+      - id: coachee-limit
+        statement: >-
+          A `Coach` has at most 1000 `Coachee` accounts.
+      - id: classless-relationships-survive
+        statement: >-
+          Removing a `Coachee` from every `Classroom` they share with a
+          `Coach` leaves their `CoachingRelationship` in place, except for
+          a `DistrictSyncedClass`, where the teacher type is removed when the
+          last shared class goes. This is deliberate, so a teacher can move
+          students between classes without losing them, but such classless
+          coachees no longer appear in Khan Academy Classroom, so the rule
+          is probably vestigial.
+      - id: protected-coaches-kept
+        statement: >-
+          A `Coachee` cannot remove their `ManagingParent`, and cannot
+          remove any coach while their parent has turned off their right to
+          change coaches.
+
+  ParentLink:
+    definition: >-
+      The parent side of a `CoachingRelationship`, seen from the child: who
+      a `Child`'s parents are, and which one is the `ManagingParent`. Not
+      stored separately; it is a `CoachingRelationship` with the parent
+      type.
+    derived: true
+    derivation: >-
+      The `CoachingRelationship` records of type parent whose `Coachee` is
+      the child, with the one marked as managing.
+    relationships:
+      - entity: CoachingRelationship
+        cardinality: "1:1"
+    invariants:
+      - id: one-managing-parent
+        statement: >-
+          A `Child` has at most one `ManagingParent`, and may have any number
+          of other parents.
+      - id: first-parent-manages
+        statement: >-
+          The first parent a `Child` gets is their `ManagingParent`; a
+          `Child` who already has a parent or a `PendingParent` cannot be
+          given a new managing parent this way.
+      - id: no-self-parenting
+        statement: >-
+          No account is its own parent.
+      - id: under-age-child-keeps-parent
+        statement: >-
+          A parent cannot unlink themselves from a `Child` who is under the
+          age gate.
+
+  PendingParentInvite:
+    definition: >-
+      A `PendingParent` for a `Child`: an email address the parent is
+      expected to sign up or sign in with, after which they become the
+      child's `ManagingParent`. It is also what a parent becomes when they
+      delete their account. The code calls it
+      ChildWithUnregisteredParentPair, stored as ParentChildPair.
+    relationships:
+      - entity: identity.KhanAccount
+        cardinality: "n:1"
+        role: "`Child`"
+    invariants:
+      - id: one-pending-parent
+        statement: >-
+          A `Child` has at most one `PendingParentInvite`; inviting another
+          parent replaces it.
+      - id: deleted-parent-becomes-pending
+        statement: >-
+          When a `Parent` deletes their account, each of their parent
+          relationships becomes a `PendingParentInvite` with their email
+          address; a parent with no email address cannot be turned into one.
+
+  ParentalApproval:
+    definition: >-
+      The approval an under-age student's account needs from a parent,
+      teacher or district, with the parent's email address and when and how
+      approval was given. The code calls it UnderAgeGateUser, stored as
+      Under13User.
+    attributes:
+      - name: approvalSource
+        type: ApprovalSource
+    relationships:
+      - entity: identity.KhanAccount
+        cardinality: "1:1"
+        role: "`Student`"
+    invariants:
+      - id: approval-within-seven-days
+        statement: >-
+          An under-age student's account must be approved within seven days
+          of sign-up.
+      - id: joining-a-class-approves
+        statement: >-
+          An under-age student who joins a `Classroom` with its `SignupCode`
+          is approved by its first teacher, and their parent is emailed.
+
+  CoachRequest:
+    definition: >-
+      A request from a would-be `Coach` to coach a learner, waiting for the
+      learner to accept, optionally naming classrooms to add them to.
+    relationships:
+      - entity: identity.KhanAccount
+        cardinality: "n:1"
+        role: "`Coach`"
+      - entity: identity.KhanAccount
+        cardinality: "n:1"
+        role: "`Coachee`"
+    invariants:
+      - id: accepting-request-links
+        statement: >-
+          Accepting a `CoachRequest` creates the `CoachingRelationship`, adds
+          the `Coachee` to the classrooms it names, tells their
+          `ManagingParent` unless the parent accepted it, and deletes the
+          request.
+      - id: asking-for-coach-links-at-once
+        statement: >-
+          A learner who asks someone to be their coach is linked to them
+          straight away, with no `CoachRequest`.
+
+  EmailInvitation:
+    definition: >-
+      An invitation from a teacher or parent to an email address that has no
+      account yet, to be coached or to join a classroom. It is held until
+      someone verifies that address.
+    invariants:
+      - id: invitation-linked-on-verification
+        statement: >-
+          When someone verifies an email address, each `EmailInvitation` to
+          it becomes a `CoachingRelationship` if it was already accepted
+          (such as one created by a Google Classroom import), and a
+          `CoachRequest` otherwise.
+
+invariants:
+  - id: teaching-changes-recompute-roles
+    statement: >-
+      Creating or deleting a `Classroom`, adding or removing a `Teacher`, or
+      a change to its Google Classroom roster sync asks Identity and
+      accounts to recompute the computed roles of the teachers involved,
+      including whether each is a `GoogleClassroomTeacher`.
+
+scenarios:
+  - name: A teacher starts a class
+    description: >-
+      A grassroots teacher creates a classroom and students join it.
+    actors: [Teacher, Student]
+    steps:
+      - "A `Teacher` creates a `Classroom` called Period 3; they already have one with that name, so it becomes Period 3 2."
+      - "The `Classroom` gets a unique `SignupCode`, and the teacher, as its only teacher, is its `Owner`."
+      - "Students join with the `SignupCode`; each gets a `CoachingRelationship` of type teacher with the teacher."
+      - "One student is under the age gate, so joining approves their `ParentalApproval` on the teacher's behalf and emails their parent."
+      - "`KhanStaff` add a co-teacher; every current student gains a `CoachingRelationship` with them too."
+      - "The teacher removes a student from the class, but their `CoachingRelationship` stays, with no classroom."
+      - "Creating the class and adding the co-teacher both ask for the teachers' computed roles to be recomputed."
+    invariants_touched:
+      - classroom-name-valid
+      - signup-code-unique
+      - owner-from-teachers
+      - students-coached-by-every-teacher
+      - joining-a-class-approves
+      - approval-within-seven-days
+      - co-teachers-added-by-staff
+      - classless-relationships-survive
+      - classroom-limit-per-teacher
+      - student-limit-per-classroom
+      - teaching-changes-recompute-roles
+
+  - name: A family on Khan Academy
+    description: >-
+      A parent creates their child's account, a second parent joins, and
+      the first later deletes their account.
+    actors: [ManagingParent, Parent]
+    steps:
+      - "A parent creates an account for their eight-year-old and becomes the child's `ManagingParent` through a parent `CoachingRelationship`."
+      - "They create a `ChildAssignmentsClass` for the child; they have fewer than 10 already."
+      - "They invite the other parent by email, creating a `PendingParentInvite`; inviting a different address later replaces it."
+      - "The other parent signs up and becomes a second `Parent`, but not a managing one; the child's `ParentLink` now lists both parents, with the first as managing."
+      - "The child tries to remove the `ManagingParent` as a coach and is refused."
+      - "The first parent tries to unlink from the under-age child and is refused."
+      - "Later the second parent deletes their account, so their link becomes a `PendingParentInvite` with their email address."
+    invariants_touched:
+      - first-parent-manages
+      - one-managing-parent
+      - child-assignments-class-limits
+      - one-pending-parent
+      - protected-coaches-kept
+      - under-age-child-keeps-parent
+      - deleted-parent-becomes-pending
+      - no-self-parenting
+      - one-relationship-per-pair
+
+  - name: Coaching outside a class
+    description: >-
+      Coaching relationships made by request, by invitation, and between
+      two students.
+    actors: [Coach, Coachee]
+    steps:
+      - "A tutor sends a learner a `CoachRequest`; the learner accepts, which creates the `CoachingRelationship` and tells the learner's `ManagingParent`."
+      - "A 16-year-old student asks a classmate to coach them; the classmate is above the age gate, so they are linked straight away."
+      - "A teacher invites an address with no account; the `EmailInvitation` waits until someone verifies the address, then becomes a `CoachRequest`."
+      - "A stranger tries to coach a ten-year-old whose parent has turned off changing coaches, and shares no school email domain with them; they are refused."
+      - "An eleven-year-old tries to coach a friend and is refused, being under the age gate."
+    invariants_touched:
+      - accepting-request-links
+      - asking-for-coach-links-at-once
+      - invitation-linked-on-verification
+      - coachee-consents-to-coaches
+      - coach-above-age-gate
+      - coachee-limit
+
+  - name: Linking Google Classroom and a district roster
+    description: >-
+      A teacher's classes come from Google Classroom and from their
+      district.
+    actors: [Teacher, KhanStaff]
+    steps:
+      - "A `Teacher` links a `Classroom` to their Google Classroom class; new Google students are added, and students who have no account get an accepted `EmailInvitation`."
+      - "A student dropped in Google Classroom stays in the Khan Academy class."
+      - "Another of their classes is a `DistrictSyncedClass`; a student trying to join it by code is refused."
+      - "When the district removes the teacher's last shared class with a student, the teacher type of their `CoachingRelationship` is removed."
+      - "The teacher deletes an old class; their relationships with its students remain, without it."
+    invariants_touched:
+      - google-classroom-single-teacher
+      - invitation-linked-on-verification
+      - synced-class-closed-to-codes
+      - classless-relationships-survive
+      - deleting-classroom-keeps-relationships
+      - founder-stays

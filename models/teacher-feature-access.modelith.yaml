@@ -1,0 +1,143 @@
+# yaml-language-server: $schema=https://modelith.sh/schema/domain-model/v1.json
+kind: DomainModel
+version: v1
+title: Teacher Feature Access
+description: >-
+  Which teacher classroom features a person is given, such as Concierge,
+  Khanmigo reports or focus mode, and the requirements each one has. The
+  `districts` service evaluates it (`classroom_features`) each time it is
+  asked, from facts that belong to other models: computed roles and age
+  from Identity and accounts, rostered classes, offerings and Khanmigo
+  status from District partnerships, and MAP scores from Learning Paths.
+  It holds no records of its own. Kept apart from Khanmigo entitlement
+  because most of its rules are not about who has Khanmigo.
+
+imports:
+  - scope: identity
+    path: ./identity-and-accounts.modelith.yaml
+  - scope: partnerships
+    path: ./district-partnerships.modelith.yaml
+
+glossary:
+  Teacher: "An account with the TEACHER computed role."
+  Coach: "An account with the COACH computed role: someone who declared a teacher type without the evidence for TEACHER, often because they are under the adult age (18 in the US)."
+  DistrictTeacher: "An account some district rosters with teacher as its primary role."
+  Admin: "A district or school administrator, or a partnership admin."
+  AdultCheck: "The requirement that a person be taken to be an adult before getting a feature."
+
+enums:
+  ClassroomFeatureType:
+    description: >-
+      The teacher classroom features, each with the requirements a person
+      must meet to get it (see FeatureRequirement).
+    values:
+      - name: assign-khanmigo-activities
+        definition: "Assign Khanmigo activities. Needs district teacher or admin, a district class, a class with Khanmigo, and the adult check."
+      - name: concierge
+        definition: "Full Concierge. Needs district teacher or admin, and the adult check. The top Concierge tier."
+      - name: concierge-lite
+        definition: "Concierge Lite. Needs the adult check. The middle Concierge tier."
+      - name: concierge-search-only
+        definition: "Concierge in search-only mode. Needs the coach role. The lowest Concierge tier."
+      - name: actionable-insights
+        definition: "Receive actionable insights. Needs district teacher or admin, a district class, and the adult check."
+      - name: teacher-chat-with-gpt
+        definition: "The Chat with GPT teacher tool. Needs district teacher or admin."
+      - name: create-own-students
+        definition: "Create student accounts for their classrooms. Needs the teacher role or admin."
+      - name: reset-student-passwords
+        definition: "Reset their students' passwords. Needs the teacher role or admin."
+      - name: learning-paths-ui
+        definition: "The Learning Paths interface. Needs district teacher or admin, a MAP Accelerator district, and a class with MAP scores."
+      - name: assessments
+        definition: "Khan Academy Assessments. Needs district teacher or admin, and a district with an Assessments offering."
+      - name: teacher-tools
+        definition: "Teacher tools. Needs the adult check."
+      - name: teacher-documents
+        definition: "Teacher documents. Needs the adult check."
+      - name: focus-mode
+        definition: "Turn focus mode on for their students. Needs the adult check."
+      - name: khanmigo-class-settings-tab
+        definition: "The Khanmigo class settings tab. Needs district teacher or admin, a district class, and the adult check."
+      - name: khanmigo-reports
+        definition: "Khanmigo reports. Needs district teacher or admin, a district class, and the adult check."
+      - name: assign-writing-coach
+        definition: "Assign Writing Coach assignments. Needs the adult check."
+      - name: khanmigo-user-preferences
+        definition: "Khanmigo user preferences. Needs the adult check."
+      - name: live-team-game
+        definition: "Live Team Game. Needs district teacher or admin, and a district class."
+  FeatureRequirement:
+    description: "One condition a classroom feature can require. A feature is available when every condition it lists is met."
+    values:
+      - name: teacher-or-admin
+        definition: "Has the TEACHER computed role, or is an admin."
+      - name: district-teacher-or-admin
+        definition: "Is rostered by some district with teacher as their primary role, or is an admin."
+      - name: district-class
+        definition: "Teaches at least one rostered classroom."
+      - name: class-with-khanmigo
+        definition: "At least one of their rostered classrooms has a teacher and an active student who both have Khanmigo."
+      - name: map-district
+        definition: "Is rostered by a district with the KMAP offering."
+      - name: class-with-map-scores
+        definition: "At least one of their rostered classrooms has MAP test scores."
+      - name: district-assessments
+        definition: "Is rostered by a district with the ASSESSMENT or ASSESSMENTS_PILOTS offering."
+      - name: adult-check
+        definition: "Has the TEACHER computed role, is an admin, or has a birthdate at or above the adult age."
+      - name: coach-role
+        definition: "Has the COACH computed role. The TEACHER role does not count."
+
+entities:
+  ClassroomFeature:
+    definition: >-
+      One of the teacher tools a person can be given, with the requirements
+      they must meet to get it. The set of features is fixed in code; which
+      ones a person has is worked out each time it is asked, and never
+      stored.
+    attributes:
+      - name: feature
+        type: ClassroomFeatureType
+      - name: requirements
+        type: FeatureRequirement
+        description: "Zero or more requirements, all of which must be met."
+    relationships:
+      - entity: identity.KhanAccount
+        cardinality: "n:n"
+        role: "`Teacher`"
+        note: "The accounts that currently have the feature."
+      - entity: partnerships.RosteredClassroom
+        cardinality: "n:n"
+        note: "The rostered classrooms whose facts the district-class, Khanmigo and MAP requirements read."
+    invariants:
+      - id: feature-needs-every-requirement
+        statement: >-
+          A person has a `ClassroomFeature` only if they meet every
+          requirement it lists.
+      - id: highest-concierge-tier-only
+        statement: >-
+          A person who qualifies for several Concierge tiers gets only the
+          highest: full Concierge, then Concierge Lite, then search-only.
+      - id: adult-check-exempts-teachers-and-admins
+        statement: >-
+          The `AdultCheck` is met by any `Teacher` and any `Admin`, who are
+          assumed to be adults; anyone else must have a birthdate at or
+          above the adult age, and an unknown age counts as under it.
+
+scenarios:
+  - name: Which Concierge a person gets
+    description: >-
+      Five people ask for their classroom features.
+    actors: [DistrictTeacher, Teacher, Coach, Admin]
+    steps:
+      - "A `DistrictTeacher` has full Concierge, so their Concierge Lite `ClassroomFeature` is not offered."
+      - "A grassroots `Teacher` passes the `AdultCheck` without their age being read, so they get Concierge Lite, but not search-only, which needs the COACH role."
+      - "An adult tutor who is a `Coach` gets Concierge Lite, which outranks search-only."
+      - "A sixteen-year-old tutor who is a `Coach` fails the `AdultCheck`, so they get search-only Concierge."
+      - "A tutor who never gave a birthdate has no computed role at all, so they get no Concierge."
+      - "Only the `DistrictTeacher`, whose rostered class has a teacher and a student with Khanmigo, can assign Khanmigo activities; an `Admin` with no such class cannot."
+    invariants_touched:
+      - feature-needs-every-requirement
+      - highest-concierge-tier-only
+      - adult-check-exempts-teachers-and-admins

@@ -44,8 +44,10 @@
 #   ACCEPTANCE       1|0                   (default: 1; the slowest pass, about
 #                    half of a service's time; only the Quire and Kiro exports
 #                    read it, and it can run later, cached per rule)
-#   WEBAPP_DIR, LLM_MODEL, WORKERS, … are passed through to scanwebapp.sh
-#   and scandistricts.sh.
+#   WEBAPP_DIR, LLM_MODEL, WORKERS, DOMAIN_MODELS, … are passed through to
+#   scanwebapp.sh and scandistricts.sh (DOMAIN_MODELS: their confirmed
+#   modelith models, ~/Documents/agent-orange/write/models when it exists;
+#   empty disables).
 #
 # Default run flags: --quality --crosscheck --acceptance --write-domain-model
 # (the last remap's, plus the concepts proposal; ACCEPTANCE=0 drops

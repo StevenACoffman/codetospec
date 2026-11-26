@@ -52,6 +52,10 @@
 #   COVER            coverage profile of the service's tests, made at this
 #                    commit (go test -coverpkg=./... -coverprofile=FILE ./...):
 #                    rules get `executed: k/n`; files changed since are left out
+#   DOMAIN_MODELS    directory of confirmed modelith models, each
+#                    *.modelith.yaml passed with --domain-model (default:
+#                    ~/Documents/agent-orange/write/models when it exists;
+#                    empty disables)
 #   DRY_RUN=1        stop before calling the LLM, print the command
 #
 # <OUT_DIR>/adopted.facts.json, when present, is passed with --facts: rule
@@ -106,6 +110,21 @@ out_dir=${OUT_DIR:-$HOME/spec-graphs/$service}
 # The pkg spec a service inherits rules from; unset → the sibling of
 # out_dir, empty → none.
 pkg_graph=${PKG_GRAPH-$(dirname "$out_dir")/pkg}
+# The confirmed domain models: unset → the default directory when it
+# exists, empty → none. A directory given explicitly must hold models.
+default_models=$HOME/Documents/agent-orange/write/models
+if [ -z "${DOMAIN_MODELS+set}" ] && [ ! -d "$default_models" ]; then
+    default_models=
+fi
+models_dir=${DOMAIN_MODELS-$default_models}
+domain_model_args=()
+if [ -n "$models_dir" ]; then
+    [ -d "$models_dir" ] || die "DOMAIN_MODELS: no directory $models_dir"
+    for f in "$models_dir"/*.modelith.yaml; do
+        if [ -f "$f" ]; then domain_model_args+=(--domain-model "$f"); fi
+    done
+    [ ${#domain_model_args[@]} -gt 0 ] || die "DOMAIN_MODELS: no *.modelith.yaml in $models_dir"
+fi
 model=${LLM_MODEL:-gemini-3.8-flash}
 spec_lang=${SPEC_LANG:-en}
 workers=${WORKERS:-4}
@@ -236,6 +255,7 @@ cmd=(
     --exclude "$exclude"
     --reduce-mode "$reduce_mode"
     "${facts_args[@]}"
+    "${domain_model_args[@]}"
     "$@"
 )
 
@@ -248,6 +268,9 @@ fi
 
 printf '==> running codetospec on %s with %s (reduce: %s, scip: %s; output: %s)\n' \
     "$service" "$model" "$reduce_mode" "$scip" "$out_dir" >&2
+if [ -n "$models_dir" ]; then
+    printf '    domain models: %d from %s\n' $((${#domain_model_args[@]} / 2)) "$models_dir" >&2
+fi
 LLM_BASE_URL=$base_url LLM_MODEL=$model LLM_API_KEY=$api_key "${cmd[@]}"
 
 printf '==> done\n' >&2

@@ -46,7 +46,7 @@
 #                    read it, and it can run later, cached per rule)
 #   WEBAPP_DIR, LLM_MODEL, WORKERS, DOMAIN_MODELS, … are passed through to
 #   scanwebapp.sh and scandistricts.sh (DOMAIN_MODELS: their confirmed
-#   modelith models, ~/Documents/agent-orange/write/models when it exists;
+#   modelith models, models/ in this repository when it exists;
 #   empty disables).
 #
 # Default run flags: --quality --crosscheck --acceptance --write-domain-model

@@ -44,7 +44,7 @@
 #                    ignored, files changed since the profile left out
 #   DOMAIN_MODELS    directory of confirmed modelith models, each
 #                    *.modelith.yaml passed with --domain-model (default:
-#                    ~/Documents/agent-orange/write/models when it exists;
+#                    models/ in this repository when it exists;
 #                    empty disables)
 #   DRY_RUN=1        stop before calling the LLM, print the command
 set -euo pipefail
@@ -126,7 +126,7 @@ out_dir=$out_root/$module
 pkg_graph=$out_root/pkg
 # The confirmed domain models: unset → the default directory when it
 # exists, empty → none. A directory given explicitly must hold models.
-default_models=$HOME/Documents/agent-orange/write/models
+default_models=$repo_dir/models
 if [ -z "${DOMAIN_MODELS+set}" ] && [ ! -d "$default_models" ]; then
     default_models=
 fi

@@ -1,0 +1,1011 @@
+# yaml-language-server: $schema=https://modelith.sh/schema/domain-model/v1.json
+kind: DomainModel
+version: v1
+title: District Partnerships
+description: >-
+  How Khan Academy represents the school systems it partners with, and how
+  their rosters become people and classrooms on the site. It covers the
+  partnership tree (meta districts, districts and schools), memoranda of
+  agreement, rostered users and classrooms, partnership admins, admin
+  co-teacher grants and roster jobs. The model is implemented twice today: by
+  the webapp `districts` service and by the districts-jobs repository
+  (rostering and partnership jobs). Khanmigo provisioning, report
+  configuration, learning-paths placement, MAP test results and LMS sync
+  records are stored by the same code but belong to other contexts, and are
+  left out on purpose.
+
+imports:
+  - scope: identity
+    path: ./identity-and-accounts.modelith.yaml
+  - scope: teaching
+    path: ./teaching-relationships.modelith.yaml
+
+glossary:
+  Child: "A node directly below another node in the partnership tree."
+  Member: "A node that belongs to a partnership tree, at any depth."
+  Admin: "A rostered user or partnership admin with administrative rights over some part of the partnership tree."
+  PrimaryTeacher: "The one teacher a rostered classroom treats as its main teacher, when it has one."
+  Teacher: "Any rostered user who teaches a rostered classroom, including its primary teacher."
+  Student: "A rostered user enrolled in a rostered classroom as a learner."
+  CoTeacher: "Any teacher of a rostered classroom other than its primary teacher: either another rostered teacher of the class, or an admin co-teaching it through an admin co-teacher grant."
+  AdminCoTeacher: "A school or district admin who co-teaches a rostered classroom they do not otherwise teach, through a time-limited admin co-teacher grant."
+  KhanAccountHolder: "The Khan Academy account a rostered person signs in with, once their roster record is activated."
+  RosterProvider: "The external system a district's roster comes from, such as Clever or ClassLink, or Khan staff and teachers entering it directly."
+  PremiumFeature: "A paid feature a partnership gets under its agreement, such as the admin dashboard or Khanmigo access for its students, as opposed to what every Khan Academy user gets for free."
+  AdminDashboard: "The dashboard where a partnership's admins see their schools, classrooms and students' usage; the district reporting a partnership pays for."
+  AgeGate: "The age below which a student's Khan Academy account is managed for them rather than their own."
+  CombinedRoster: "The one roster for a district assembled from every roster source it uses, in the code's Khan Academy Rostering Format (KARF). Sources are the RosterSource values; tools such as SimpleSIS only supply raw data to one of those sources and are not sources themselves."
+  LinkedAccount: "A Khan Academy account that existed before its district onboarded, and was later linked to a roster record."
+  DedupeChannel: "The Slack channel where deduplication reports duplicate roster records, with the context support needs to remove them."
+  Support: "Khan Academy support personnel, who act on alerts such as duplicate roster records."
+  SyncedClass: "A rostered classroom created or updated by a roster job from its district's combined roster, as opposed to one created when a teacher marks a class as a district class or upgrades a grassroots class. This is what the model means by centrally rostered. The sync's checks apply whatever the roster source, so it is wider than the code's IsCentralized check, which counts only the clever, classlink, khan_admin and automated_tests_centralized sources."
+  Scheduler: "The automated jobs and event handlers in webapp and districts-jobs that act without a person asking, such as the nightly roster sync and the handlers that run when a class gains students."
+  KhanStaff: "Khan Academy employees and volunteers who set up and maintain partnerships, such as the partnerships and roster operations teams."
+
+enums:
+  MoaState:
+    description: >-
+      The lifecycle state of a node's governing memorandum of agreement,
+      computed each day from its expiry and extension dates and never stored.
+      Dates are compared as whole days in UTC.
+    values:
+      - name: NONE
+        definition: "No governing agreement is on record for the node or any ancestor."
+      - name: ACTIVE
+        definition: "The agreement is in force and more than 180 days from its expiry date."
+      - name: WARN
+        definition: "The agreement is in force and within 180 days of its expiry date."
+      - name: EXTENDED
+        definition: "The expiry date has passed but an extension date later than it has not."
+      - name: SUSPENDED
+        definition: "From the day after the agreement ends (its expiry date, or its extension date if later) until 12 months after it ends. Access to premium features is off, but data is kept and everything is restored on renewal."
+      - name: EXPIRED
+        definition: "More than 12 months after the agreement ended. The move into this state purges the partnership's data."
+  RosterSource:
+    description: >-
+      Where a district-owned record (district, school, rostered user,
+      rostered classroom) came from. The code's values are the canonical
+      list.
+    values:
+      - name: clever
+        definition: "Rostered from the Clever SecureSync API. Counted by the code's IsCentralized check."
+      - name: classlink
+        definition: "Rostered from ClassLink. Counted by the code's IsCentralized check."
+      - name: custom
+        definition: "Rostered from a district-specific data source, usually a CSV in a Khan Academy rostering format."
+      - name: script
+        definition: "Created by a manually run or test script; never used for live data."
+      - name: khan_admin
+        definition: "Admin records Khan Academy needs in order to support the district. Counted by the code's IsCentralized check; rostering never soft-deletes these."
+      - name: admin_directed
+        definition: "Side-loaded admin records, in any role except student."
+      - name: teacher_directed
+        definition: "Created when a teacher marks a classroom as a district class, which creates rostered classrooms and users for its students; unmarking deletes them."
+      - name: hipr
+        definition: "Created by Holistic In-Product Rostering, for micro schools and KAD trials."
+      - name: class_upgrade
+        definition: "Created by upgrading a grassroots class into a district class. Not counted by the code's IsCentralized check, and not a roster sync."
+      - name: automated_tests_centralized
+        definition: "Created by automated tests as if centrally rostered. Counted by the code's IsCentralized check."
+      - name: unknown
+        definition: "The source is not known; the default when none is specified."
+  Role:
+    description: >-
+      A role a rostered user holds in their district. A person may hold
+      several at once, and always has one of them as their primary role.
+    values:
+      - name: STUDENT
+        definition: "A learner in the district's classes. Generally held on its own, without any other role."
+      - name: TEACHER
+        definition: "Teaches one or more of the district's classes."
+      - name: SCHOOL_ADMIN
+        definition: "Administers one or more schools in the district."
+      - name: DISTRICT_ADMIN
+        definition: "Administers the whole district, and so every school in it."
+      - name: UNKNOWN_ROLE
+        definition: "The roster gave no recognisable role. A placeholder, not a role a person really holds."
+  CoachType:
+    description: >-
+      The kind of coaching relationship a Khan Academy account can have with
+      a student, as the coaches service defines it.
+    values:
+      - name: TEACHER
+        definition: "A coach who is not the student's parent, such as a teacher or tutor."
+      - name: PARENT
+        definition: "A coach who is the student's parent."
+  OfferingType:
+    description: >-
+      A product a partnership pays for. A district, school, rostered user or
+      rostered classroom can have any number of offerings. KHAN_FOR_DISTRICTS,
+      KAD_TRIAL and KAD_SELF_SERVE are the three Khan Academy Districts
+      offerings.
+    values:
+      - name: KMAP
+        definition: "MAP Accelerator: the district imports its class roster from NWEA, stays synced, and downloads MAP assessment scores."
+      - name: KHAN_FOR_DISTRICTS
+        definition: "Khan Academy Districts: the district imports its roster from Clever or another source, stays synced, and sees usage and performance reports for its schools and classes."
+      - name: KAD_TRIAL
+        definition: "The sales-led trial of Khan Academy Districts: Khan staff roster the whole district, and every student and teacher gets Khanmigo access for the trial period."
+      - name: KAD_SELF_SERVE
+        definition: "The self-serve Khan Academy Districts offering: the district views and manages its own roster on its admin dashboard."
+      - name: KHAN_CLASSROOM
+        definition: "For districts in the Polaris trial."
+      - name: ASSESSMENT
+        definition: "Khan Academy Assessments."
+      - name: ASSESSMENTS_PILOTS
+        definition: "Pilots of Khan Academy Assessments. Independent of ASSESSMENT: a district can have neither, either or both."
+
+entities:
+  Partnership:
+    definition: >-
+      One school system Khan Academy has an agreement with, seen as a whole:
+      the tree of `MetaDistrict`, `District` and `School` nodes under a single
+      root. The root is a `MetaDistrict` for a multi-level system (for
+      example a country or state), or a `District` that stands alone. It is
+      not stored as its own record; every node carries its root's ID as its
+      partnership ID.
+    derived: true
+    derivation: >-
+      The set of `MetaDistrict` and `District` nodes whose partnership ID is
+      the ID of one root node, together with those districts' `School` nodes.
+    relationships:
+      - entity: MetaDistrict
+        cardinality: "1:n"
+        role: "`Member`"
+      - entity: District
+        cardinality: "1:1..n"
+        role: "`Member`"
+        note: "A partnership always contains at least one district; a standalone district is its own partnership."
+    invariants:
+      - id: partnership-single-root
+        statement: >-
+          A `Partnership` has exactly one root: a `MetaDistrict` or `District`
+          with no parent.
+      - id: partnership-id-is-root-id
+        statement: >-
+          Every `MetaDistrict` and `District` in a `Partnership` carries the
+          root's ID as its partnership ID, and the root carries its own ID.
+      - id: partnership-test-flag-inherited
+        statement: >-
+          If a `Partnership`'s root is marked as test data, every node in the
+          `Partnership` is test data too.
+    actions:
+      - name: createPartnership
+        actor: KhanStaff
+        preserves: [partnership-single-root, partnership-id-is-root-id, changes-are-audited]
+        description: >-
+          Create the root `MetaDistrict` or `District` of a new `Partnership`.
+      - name: setPartnershipIsTest
+        actor: KhanStaff
+        preserves: [partnership-test-flag-inherited, changes-are-audited]
+        description: >-
+          Mark or unmark a `Partnership` as test data, from its root.
+      - name: rosterPartnership
+        actor: KhanStaff
+        preserves: [one-roster-job-at-a-time]
+        description: >-
+          Start a `RosterJob` for every `District` in the `Partnership` now, rather than waiting for the nightly sync.
+      - name: updatePartnershipRosterSyncing
+        actor: KhanStaff
+        preserves: [changes-are-audited]
+        description: >-
+          Turn the nightly roster sync on or off for every `District` in the `Partnership`.
+
+  MetaDistrict:
+    definition: >-
+      A grouping node above districts in a partnership tree, such as a region,
+      state or national programme. It holds no schools or users directly; it
+      exists to group `District` nodes and to carry agreements and admin
+      rights for everything below it. Each has a level label and height in
+      its partnership's own language (districts are height 1, so a
+      `MetaDistrict` is height 2 or more).
+    attributes:
+      - name: governingAgreementState
+        type: MoaState
+        derived: true
+        derivation: >-
+          The state of the node's governing `MemorandumOfAgreement` today,
+          from its expiry and extension dates; NONE if there is none.
+    relationships:
+      - entity: MetaDistrict
+        cardinality: "1:n"
+        role: "`Child`"
+        note: "A meta district with no parent is the root of its partnership."
+      - entity: District
+        cardinality: "1:n"
+        role: "`Child`"
+      - entity: MemorandumOfAgreement
+        cardinality: "1:0..1"
+        ownership: owned
+    invariants:
+      - id: meta-district-height
+        statement: >-
+          A `MetaDistrict` has a height of at least 2.
+      - id: meta-district-parent-is-meta-district
+        statement: >-
+          The parent of a `MetaDistrict`, if it has one, is a `MetaDistrict`
+          in the same `Partnership`.
+
+  District:
+    definition: >-
+      A school district or equivalent body that Khan Academy rosters as one
+      unit, with its own roster source (such as Clever or ClassLink), school
+      year and locale. It is the unit a `RosterJob` syncs and the owner of
+      the schools, rostered users and rostered classrooms that come from its
+      roster. A `District` may sit under a `MetaDistrict` or be the root of
+      its own `Partnership`.
+    attributes:
+      - name: rosterSource
+        type: RosterSource
+      - name: offerings
+        type: OfferingType
+        description: "The products the district pays for, set by Khan staff. Zero or more."
+      - name: restrictedCoachTypes
+        type: CoachType
+        description: "The coach types restricted to the district's own staff, set by Khan staff for compliance. Zero, one or both; empty for almost every district."
+      - name: governingAgreementState
+        type: MoaState
+        derived: true
+        derivation: >-
+          The state of the node's governing `MemorandumOfAgreement` today,
+          from its expiry and extension dates; NONE if there is none.
+    relationships:
+      - entity: School
+        cardinality: "1:n"
+        ownership: owned
+      - entity: RosteredUser
+        cardinality: "1:n"
+        ownership: owned
+      - entity: RosteredClassroom
+        cardinality: "1:n"
+        ownership: owned
+      - entity: RosterJob
+        cardinality: "1:n"
+        ownership: owned
+      - entity: MemorandumOfAgreement
+        cardinality: "1:0..1"
+        ownership: owned
+    invariants:
+      - id: district-parent-is-meta-district
+        statement: >-
+          The parent of a `District`, if it has one, is a `MetaDistrict` in
+          the same `Partnership`.
+      - id: district-deletion-cascades
+        statement: >-
+          When a `District` is deleted or downgraded, its `School`,
+          `RosteredUser`, `RosteredClassroom`, `RosterJob` and
+          `MemorandumOfAgreement` records are treated as deleted with it.
+      - id: map-accelerator-needs-nwea-id
+        statement: >-
+          A `District` with the KMAP offering has an NWEA ID.
+      - id: new-district-gets-kad-offering
+        statement: >-
+          A `District` created with the KMAP or KHAN_CLASSROOM offering also
+          gets the KHAN_FOR_DISTRICTS offering.
+      - id: restricted-coaches-removed-nightly
+        statement: >-
+          When a `District` restricts a coach type, each roster sync removes
+          every coaching relationship of that type between a `Student` of the
+          `District` and a coach whose `identity.KhanAccount` is not linked to an
+          activated `RosteredUser` in the `District` with a primary role
+          other than student. Coaching between two of the district's
+          students is removed too.
+      - id: nightly-sync-only-when-enabled
+        statement: >-
+          A `District` is rostered nightly only while its roster syncing is
+          turned on.
+    actions:
+      - name: createDistrictWithOptions
+        actor: KhanStaff
+        preserves: [district-parent-is-meta-district, partnership-id-is-root-id, map-accelerator-needs-nwea-id, new-district-gets-kad-offering, changes-are-audited]
+        description: >-
+          Create a `District`, standalone or under a `MetaDistrict`, with its roster source, offerings, school year and locale. Also re-enables a downgraded `District`.
+      - name: modifyDistrictWithOptions
+        actor: KhanStaff
+        preserves: [map-accelerator-needs-nwea-id, district-deletion-cascades, changes-are-audited]
+        description: >-
+          Change a `District`'s settings, including its offerings, its restricted coach types, its parent and whether it is downgraded.
+      - name: updateDistrictRosterSyncing
+        actor: KhanStaff
+        preserves: [nightly-sync-only-when-enabled, changes-are-audited]
+        description: >-
+          Turn the nightly roster sync on or off for one `District`.
+
+  School:
+    definition: >-
+      A school within one `District`, identified by the ID its roster source
+      gives it (and, for US schools, its NCES ID). Schools are the level at
+      which teachers, students and school admins are placed. A `School` is
+      not the same as an education organization from the public school
+      directory, though a teacher-directed school may be created from one.
+    attributes:
+      - name: rosterSource
+        type: RosterSource
+      - name: offerings
+        type: OfferingType
+        description: "The products this record is covered by. Zero or more; taken from its District when webapp creates it, or from the roster on a sync."
+    relationships:
+      - entity: RosteredClassroom
+        cardinality: "1:n"
+      - entity: RosteredUser
+        cardinality: "n:n"
+        role: "`Member`"
+        note: "The schools a rostered user belongs to, as the roster lists them."
+      - entity: RosteredUser
+        cardinality: "n:n"
+        role: "`Admin`"
+        note: "The schools a rostered user administers."
+    invariants:
+      - id: school-same-district
+        statement: >-
+          Every `RosteredClassroom` in a `School`, and every `RosteredUser`
+          who belongs to or administers it, is in the same `District` as the
+          `School`.
+    actions:
+      - name: createSchoolsForDistrict
+        actor: Admin
+        preserves: [school-same-district, changes-are-audited]
+        description: >-
+          Add schools to a self-serve (KAD_SELF_SERVE) `District` by name. Allowed for the district's super admin, or for `KhanStaff` acting as a district admin.
+
+  MemorandumOfAgreement:
+    definition: >-
+      The signed agreement that lets Khan Academy serve a partnership node,
+      with an expiry date, an optional extension date, contact emails and
+      links to the agreement documents. It is carried by a `District` or
+      `MetaDistrict`; a node without one is governed by the agreement of its
+      nearest ancestor. In the code it is the MoaFields group embedded in
+      both node kinds.
+    invariants:
+      - id: moa-governing-agreement
+        statement: >-
+          A node's governing `MemorandumOfAgreement` is its own if it has
+          one, and otherwise the one held by its nearest ancestor.
+      - id: moa-inherited-state-applies
+        statement: >-
+          A `District` or `MetaDistrict` without its own
+          `MemorandumOfAgreement` has the state of the one it inherits, on
+          the same dates: when an ancestor's agreement is suspended or
+          expires, so is every node it governs.
+      - id: moa-end-date
+        statement: >-
+          A `MemorandumOfAgreement` ends on its extension date when that is
+          later than its expiry date, and on its expiry date otherwise.
+      - id: moa-suspended-for-twelve-months
+        statement: >-
+          A governing `MemorandumOfAgreement` is suspended from the day after
+          it ends until 12 months after it ends, and expired from then on.
+      - id: moa-suspended-loses-premium-features
+        statement: >-
+          While a node's governing `MemorandumOfAgreement` is suspended, the
+          node has no access to any `PremiumFeature`: its students lose
+          Khanmigo access and their usage data stops flowing into the
+          `AdminDashboard`. None of its data is deleted.
+      - id: moa-suspension-reversible
+        statement: >-
+          Renewing a suspended `MemorandumOfAgreement` restores every
+          `PremiumFeature` to the nodes it governs, with no data lost.
+      - id: moa-expiry-purges-data
+        statement: >-
+          When a governing `MemorandumOfAgreement` moves from suspended to
+          expired, the data of every node it governs is purged.
+      - id: moa-expiry-is-final
+        statement: >-
+          An expired `MemorandumOfAgreement` cannot be renewed. Serving the
+          school system again means replacing the old `Partnership` with a
+          new one built from scratch.
+      - id: moa-expired-loses-premium-features
+        statement: >-
+          A node whose governing `MemorandumOfAgreement` has expired has no
+          access to any `PremiumFeature`.
+      - id: moa-missing-keeps-premium-features
+        statement: >-
+          A node with no governing `MemorandumOfAgreement` keeps its access
+          to every `PremiumFeature`, but is flagged as needing action, since
+          the agreement is presumed to exist but be missing from the system.
+      - id: moa-contacts-encrypted
+        statement: >-
+          A `MemorandumOfAgreement`'s contact emails are stored encrypted,
+          never as plain text.
+    actions:
+      - name: setPartnershipMoa
+        actor: KhanStaff
+        preserves: [moa-end-date, moa-contacts-encrypted, moa-suspension-reversible, changes-are-audited]
+        description: >-
+          Record or change the agreement on one `District` or `MetaDistrict`: its expiry and extension dates, contact emails and document links. Moving the end date later renews a suspended agreement.
+
+  RosteredUser:
+    definition: >-
+      A person as one district's roster describes them: name, email, roles,
+      schools and classrooms. A person may hold several roles in the
+      district at once (teacher, school admin and district admin in any
+      combination), and one of them is always their primary role; a student
+      generally holds no other role. It exists before the person has a Khan Academy account and
+      is activated when it is linked to one. It is not the account itself.
+      The code calls it UserDistrictInfo (UDI).
+    attributes:
+      - name: rosterSource
+        type: RosterSource
+      - name: offerings
+        type: OfferingType
+        description: "The products this record is covered by. Zero or more; taken from its District when webapp creates it, or from the roster on a sync."
+      - name: primaryRole
+        type: Role
+        description: "The one role that describes the person first, used where only one role can be shown or counted."
+      - name: roles
+        type: Role
+        description: "Every role the person holds in the district: one or more, always including the primary role."
+    relationships:
+      - entity: identity.KhanAccount
+        cardinality: "n:0..1"
+        role: "`KhanAccountHolder`"
+        note: "Empty until the record is activated."
+    invariants:
+      - id: rostered-user-one-district
+        statement: >-
+          A `RosteredUser` belongs to exactly one `District`; a person
+          rostered by two districts has two `RosteredUser` records that share
+          one `identity.KhanAccount`.
+      - id: rostered-user-activated-when-linked
+        statement: >-
+          A `RosteredUser` is activated if and only if it is linked to a
+          `identity.KhanAccount`.
+      - id: rosters-merged-before-records
+        statement: >-
+          Every roster source a `District` uses is merged into one
+          `CombinedRoster` before any `RosteredUser` is created or updated,
+          so a person listed by several sources becomes one `RosteredUser`.
+      - id: shared-email-kept-distinct
+        statement: >-
+          When two different people in a `CombinedRoster` share an email
+          address, each keeps their own `RosteredUser`: the second and later
+          get the address with a plus sign and their roster ID added, so
+          their records are never swapped.
+      - id: rostered-user-reused-across-emails
+        statement: >-
+          When an admin rosters a person whose `identity.KhanAccount` already has a
+          live `RosteredUser` in the `District` under a different email,
+          that `RosteredUser` is reused rather than a new one created.
+      - id: duplicate-accounts-marked
+        statement: >-
+          When several `identity.KhanAccount` records match one `RosteredUser` by
+          district email or Clever ID, deduplication keeps the account whose
+          sign-in email matches the district email, and marks the others as
+          duplicates in a way support can still find them.
+      - id: duplicate-rostered-users-removed-by-support
+        statement: >-
+          Duplicate `RosteredUser` records that point to one `identity.KhanAccount`
+          are never removed automatically. Deduplication identifies them,
+          with the context needed to tell them apart, and notifies `Support`
+          in the `DedupeChannel`, who remove the duplicates by hand.
+      - id: khan-admin-records-kept
+        statement: >-
+          Rostering never soft-deletes a `RosteredUser` whose roster source
+          is khan_admin.
+      - id: primary-role-is-held
+        statement: >-
+          A `RosteredUser` has exactly one primary role, and it is one of the
+          roles they hold.
+      - id: staff-roles-combine
+        statement: >-
+          A `RosteredUser` may hold the teacher, school admin and district
+          admin roles in any combination at the same time.
+      - id: students-and-teachers-kept-apart
+        statement: >-
+          Every student of a `RosteredClassroom` has student as their primary
+          role, and no `RosteredUser` whose primary role is student teaches a
+          `RosteredClassroom`.
+      - id: synced-student-holds-no-other-role
+        statement: >-
+          A `RosteredUser` who is a student of a `SyncedClass` holds the
+          student role and no other.
+      - id: teaching-makes-teacher-primary
+        statement: >-
+          A `RosteredUser` who teaches a `SyncedClass`, as its
+          `PrimaryTeacher` or a `CoTeacher`, has teacher as their primary
+          role, even when they also hold an admin role.
+      - id: district-admin-administers-all-schools
+        statement: >-
+          A `RosteredUser` with the district admin role administers every
+          `School` in its `District`.
+    actions:
+      - name: setupAdminAndMaybeTeacherUDIs
+        actor: Admin
+        preserves: [admins-appoint-within-own-scope, staff-roles-combine, primary-role-is-held, rostered-user-reused-across-emails, changes-are-audited]
+        description: >-
+          Create or update the `RosteredUser` of a school or district admin, who may also teach, and send them an activation email. `KhanStaff` acting as a district admin may do this too.
+      - name: editAdminUDI
+        actor: Admin
+        preserves: [admins-appoint-within-own-scope, district-admin-administers-all-schools, changes-are-audited]
+        description: >-
+          Change which schools, or whether the whole `District`, an admin's `RosteredUser` administers.
+      - name: clearAdminUDIInfo
+        actor: Admin
+        preserves: [admins-appoint-within-own-scope, changes-are-audited]
+        description: >-
+          Remove another admin's rights over the schools the acting `Admin` administers.
+      - name: createTeacherUDIForTrialAndHIPRDistrict
+        actor: Admin
+        preserves: [rostered-user-one-district, changes-are-audited]
+        description: >-
+          Add a teacher's `RosteredUser` to a trial or HIPR `District` by hand.
+      - name: linkCurrentUserToUDIByUUID
+        actor: KhanAccountHolder
+        preserves: [rostered-user-activated-when-linked, rostered-user-one-district, changes-are-audited]
+        description: >-
+          Activate a `RosteredUser` by signing in from its activation link, which links it to the signed-in `identity.KhanAccount`.
+      - name: deduplicateUDI
+        actor: Scheduler
+        preserves: [duplicate-accounts-marked, duplicate-rostered-users-removed-by-support]
+        description: >-
+          Check a `RosteredUser` for duplicate `identity.KhanAccount` records and duplicate `RosteredUser` records, mark the duplicate accounts, and alert `Support` about duplicate records.
+      - name: removeDuplicateUDI
+        actor: Support
+        preserves: [duplicate-rostered-users-removed-by-support, changes-are-audited]
+        description: >-
+          Remove a duplicate `RosteredUser` by hand after an alert in the `DedupeChannel`.
+      - name: realizeDistrictTeacher
+        actor: Scheduler
+        preserves: [teaching-makes-teacher-primary, class-upgrade-needs-everyone-rostered]
+        description: >-
+          Make a teacher's classrooms on the site match their `RosteredClassroom` records, and upgrade any of their grassroots classes that qualify.
+
+  PartnershipAdmin:
+    definition: >-
+      A person with admin rights over several districts or meta districts in
+      one `Partnership`, all at the same level of the tree. It is used only
+      above the district level; admin rights over schools or a single
+      district belong on a `RosteredUser`. The code calls it UserMetaInfo
+      (UMI).
+    relationships:
+      - entity: Partnership
+        cardinality: "n:1"
+      - entity: MetaDistrict
+        cardinality: "n:n"
+        role: "`Admin`"
+      - entity: District
+        cardinality: "n:n"
+        role: "`Admin`"
+      - entity: identity.KhanAccount
+        cardinality: "n:0..1"
+        role: "`KhanAccountHolder`"
+    invariants:
+      - id: partnership-admin-same-height
+        statement: >-
+          Every node a `PartnershipAdmin` administers is at the same height:
+          all `District` nodes (height 1), or all `MetaDistrict` nodes of one
+          height.
+      - id: partnership-admin-within-partnership
+        statement: >-
+          Every node a `PartnershipAdmin` administers belongs to the
+          `PartnershipAdmin`'s own `Partnership`.
+    actions:
+      - name: setUpUMIs
+        actor: Admin
+        preserves: [partnership-admin-same-height, partnership-admin-within-partnership, admins-appoint-within-own-scope, changes-are-audited]
+        description: >-
+          Create `PartnershipAdmin` records over districts or meta districts and send activation emails. `KhanStaff` acting as a district admin may do this too.
+      - name: editUMI
+        actor: Admin
+        preserves: [partnership-admin-same-height, partnership-admin-within-partnership, admins-appoint-within-own-scope, changes-are-audited]
+        description: >-
+          Change which nodes a `PartnershipAdmin` administers.
+      - name: linkCurrentUserToUMIByUUID
+        actor: KhanAccountHolder
+        preserves: [changes-are-audited]
+        description: >-
+          Activate a `PartnershipAdmin` by signing in from its activation link.
+      - name: deactivateUserMetaInfo
+        actor: KhanStaff
+        preserves: [changes-are-audited]
+        description: >-
+          Unlink a `PartnershipAdmin` from its `identity.KhanAccount`.
+
+  RosteredClassroom:
+    definition: >-
+      A class as one district's roster describes it: name, school, teachers
+      and students. It is the district's record of the class, not the Khan
+      Academy `teaching.Classroom` itself; it is linked to a `teaching.Classroom` once one is
+      created for it. The code calls it ClassroomDistrictInfo (CDI).
+    attributes:
+      - name: rosterSource
+        type: RosterSource
+      - name: offerings
+        type: OfferingType
+        description: "The products this record is covered by. Zero or more; taken from its District when webapp creates it, or from the roster on a sync."
+    relationships:
+      - entity: RosteredUser
+        cardinality: "n:0..1"
+        role: "`PrimaryTeacher`"
+      - entity: RosteredUser
+        cardinality: "n:n"
+        role: "`Teacher`"
+      - entity: RosteredUser
+        cardinality: "n:n"
+        role: "`Student`"
+      - entity: teaching.Classroom
+        cardinality: "1:0..1"
+        note: "Linked through the classroom's descriptor."
+      - entity: AdminCoTeacherGrant
+        cardinality: "1:n"
+        ownership: owned
+    invariants:
+      - id: primary-teacher-is-a-teacher
+        statement: >-
+          If a `RosteredClassroom` has a `PrimaryTeacher`, that
+          `RosteredUser` is one of its teachers.
+      - id: sole-teacher-is-primary
+        statement: >-
+          A `RosteredClassroom` with exactly one teacher treats that teacher
+          as its `PrimaryTeacher` by default.
+      - id: synced-class-has-primary-teacher
+        statement: >-
+          Every `SyncedClass` has a `PrimaryTeacher`. When the roster names
+          none, its first `CoTeacher` is promoted; a class with no teachers
+          at all is rejected by the sync.
+      - id: upgrading-teacher-is-primary
+        statement: >-
+          When a grassroots `teaching.Classroom` is upgraded into a
+          `RosteredClassroom`, the teacher who upgrades it becomes its
+          `PrimaryTeacher`.
+      - id: class-upgrade-drops-assessment-offerings
+        statement: >-
+          A `RosteredClassroom` created by a class upgrade gets its
+          `District`'s offerings except KMAP, ASSESSMENT and
+          ASSESSMENTS_PILOTS.
+      - id: class-upgrade-centralized-current-year
+        statement: >-
+          A grassroots `teaching.Classroom` is upgraded only in a `District` whose
+          roster source the code counts as centralized (clever, classlink,
+          khan_admin or automated_tests_centralized), and only if the
+          `teaching.Classroom` was created in the `District`'s current school year.
+      - id: upgraded-class-downgraded
+        statement: >-
+          An upgraded `RosteredClassroom` is downgraded back to a grassroots
+          `teaching.Classroom` when a student without a `RosteredUser` in the
+          `District` joins it, or when the `teaching.Classroom` is deleted.
+      - id: marking-teacher-teaches-class
+        statement: >-
+          Only a teacher of a `teaching.Classroom` can mark it as a district class or
+          unmark it.
+      - id: other-teachers-are-co-teachers
+        statement: >-
+          Every teacher of a `RosteredClassroom` other than its
+          `PrimaryTeacher` is a `CoTeacher` of it.
+      - id: rostered-classroom-same-district
+        statement: >-
+          A `RosteredClassroom`'s school, teachers and students are all in
+          the same `District` as the `RosteredClassroom`.
+      - id: class-upgrade-needs-everyone-rostered
+        statement: >-
+          A grassroots `teaching.Classroom` is upgraded into a `RosteredClassroom`
+          with roster source class_upgrade only when every one of its
+          teachers and students already has a `RosteredUser` in the same
+          `District`.
+      - id: rostered-classroom-grace-period
+        statement: >-
+          A `RosteredClassroom` that drops out of its roster, or whose
+          teacher-directed expiry date passes, enters a grace period before
+          its `teaching.Classroom` is removed, unless removal is forced.
+    actions:
+      - name: markDistrictClass
+        actor: Teacher
+        preserves: [marking-teacher-teaches-class, rostered-classroom-same-district, changes-are-audited]
+        description: >-
+          Mark a grassroots `teaching.Classroom` as a district class in a teacher-directed `District`. This creates a teacher_directed `RosteredClassroom` and, if needed, a placeholder `RosteredUser` for the teacher, which the nightly sync finalises.
+      - name: unmarkDistrictClass
+        actor: Teacher
+        preserves: [marking-teacher-teaches-class, changes-are-audited]
+        description: >-
+          Unmark a district class, deleting its teacher_directed `RosteredClassroom` and the student records it created.
+      - name: upgradeClass
+        actor: Scheduler
+        preserves: [class-upgrade-needs-everyone-rostered, class-upgrade-centralized-current-year, upgrading-teacher-is-primary, class-upgrade-drops-assessment-offerings, changes-are-audited]
+        description: >-
+          Upgrade a grassroots `teaching.Classroom` into a `RosteredClassroom` when it is created, when students join it, or when its teacher is realized, if every student is rostered in the teacher's `District`.
+      - name: downgradeClass
+        actor: Scheduler
+        preserves: [upgraded-class-downgraded, changes-are-audited]
+        description: >-
+          Return an upgraded `RosteredClassroom` to a grassroots `teaching.Classroom`.
+
+  AdminCoTeacherGrant:
+    definition: >-
+      Temporary teacher access to one `RosteredClassroom`, given to an admin
+      who does not teach it so they can see and help in the class. While it
+      lasts the admin is an `AdminCoTeacher`, one kind of `CoTeacher`; the
+      other kind is a rostered teacher of the class who is not its primary
+      teacher. It expires automatically at a set time, and it grants access
+      only: it does not add the admin to the classroom's teachers on the
+      roster.
+    relationships:
+      - entity: RosteredUser
+        cardinality: "n:1"
+        role: "`AdminCoTeacher`"
+    invariants:
+      - id: co-teacher-grant-expires
+        statement: >-
+          An `AdminCoTeacherGrant` always has an expiry time later than its
+          creation time, and gives no access after it expires.
+      - id: co-teacher-is-admin-in-district
+        statement: >-
+          The `AdminCoTeacher` of an `AdminCoTeacherGrant` is a school or district
+          admin in the same `District` as the `RosteredClassroom`.
+      - id: co-teacher-not-a-teacher
+        statement: >-
+          The `AdminCoTeacher` of an `AdminCoTeacherGrant` is not one of the
+          `RosteredClassroom`'s teachers.
+      - id: co-teacher-grant-self-service
+        statement: >-
+          An `Admin` can only grant an `AdminCoTeacherGrant` to themselves,
+          and only for a `RosteredClassroom` in a `School` they administer.
+    actions:
+      - name: createCoTeacherGrants
+        actor: Admin
+        preserves: [co-teacher-grant-self-service, co-teacher-grant-expires, co-teacher-is-admin-in-district, co-teacher-not-a-teacher]
+        description: >-
+          Give themselves co-teacher access to one or more classes until an expiry date.
+      - name: updateCoTeacherGrants
+        actor: Admin
+        preserves: [co-teacher-grant-self-service, co-teacher-grant-expires]
+        description: >-
+          Change the expiry date of their existing grants.
+      - name: removeCoTeacherGrants
+        actor: Admin
+        preserves: [co-teacher-grant-self-service]
+        description: >-
+          End their grants early and revoke the access.
+
+  RosterJob:
+    definition: >-
+      One run of syncing a `District`'s roster from its roster source into
+      schools, rostered users and rostered classrooms. It records what the
+      run found and changed: counts of schools, classrooms and people by
+      role, what was new, what was removed, and how long it took. It is a
+      record of a run, not the schedule that triggers runs.
+    attributes:
+      - name: rosterSource
+        type: RosterSource
+    invariants:
+      - id: one-roster-job-at-a-time
+        statement: >-
+          At most one `RosterJob` runs for a `District` at a time.
+    actions:
+      - name: rosterDistrict
+        actor: KhanStaff
+        preserves: [one-roster-job-at-a-time]
+        description: >-
+          Start a `RosterJob` for one `District` now.
+      - name: syncRosterNightly
+        actor: Scheduler
+        preserves: [nightly-sync-only-when-enabled, one-roster-job-at-a-time, rosters-merged-before-records, shared-email-kept-distinct, synced-class-has-primary-teacher, synced-student-holds-no-other-role, teaching-makes-teacher-primary, khan-admin-records-kept, rostered-classroom-grace-period, restricted-coaches-removed-nightly, changes-are-audited]
+        description: >-
+          Run each night in districts-jobs for every `District` with syncing on: fetch every roster source, merge them into one `CombinedRoster`, check it, and create, update or remove schools, rostered users and rostered classrooms to match.
+
+invariants:
+  - id: under-age-accounts-purged
+    statement: >-
+      When a partnership's data is purged, the `identity.KhanAccount` of each of its
+      students below the `AgeGate` is purged with it, unless it is a
+      `LinkedAccount`.
+  - id: linked-accounts-exempt-from-purge
+    statement: >-
+      A `LinkedAccount` is never purged with a partnership's data, whatever
+      the student's age.
+  - id: over-age-student-keeps-own-data
+    statement: >-
+      When a partnership's data is purged, a student above the `AgeGate`
+      keeps the data in their own `identity.KhanAccount`, because it is no longer
+      solely the partnership's data to purge.
+  - id: admins-appoint-within-own-scope
+    statement: >-
+      Only `KhanStaff`, or an `Admin` allowed to manage admins in their
+      `Partnership`, can set up or change another admin's rights, as a
+      `RosteredUser` or a `PartnershipAdmin`, and only over nodes the acting
+      `Admin` administers themselves. An `Admin` of some schools cannot make
+      anyone a district admin.
+  - id: changes-are-audited
+    statement: >-
+      Every change to a `MetaDistrict`, `District`, `School`, `RosteredUser`,
+      `PartnershipAdmin` or `RosteredClassroom` is recorded in an audit log
+      atomically with the change itself.
+  - id: admin-dashboard-follows-live-partnerships
+    statement: >-
+      A person's `AdminDashboard` shows only the partnerships where they hold
+      an admin role (as a `RosteredUser` or `PartnershipAdmin`) and whose
+      governing `MemorandumOfAgreement` is neither suspended nor expired. A
+      person with no such partnership has no `AdminDashboard`.
+
+scenarios:
+  - name: Setting up a national partnership
+    description: >-
+      Khan staff build a multi-level partnership tree and its agreement, and
+      appoint an admin over the regions.
+    actors: [KhanStaff]
+    steps:
+      - "`KhanStaff` create a root `MetaDistrict` for the country (height 3) and record its `MemorandumOfAgreement`."
+      - "They create two regional `MetaDistrict` nodes (height 2) under it, and a `District` under each region."
+      - "One `District` is created with the KMAP offering and its NWEA ID, so it also gets KHAN_FOR_DISTRICTS. Creating the other with KMAP but no NWEA ID is rejected until the ID is given."
+      - "Each node gets the root's ID as its partnership ID, so all of them form one `Partnership`."
+      - "Neither region nor district has its own `MemorandumOfAgreement`, so each is governed by the country's."
+      - "`KhanStaff` appoint a `PartnershipAdmin` over both regional `MetaDistrict` nodes, which are the same height."
+      - "A school `Admin` in one `District` who may manage admins sets up a colleague as an admin of their own school, but cannot make them a district admin."
+      - "An attempt to also give that `PartnershipAdmin` one of the districts is rejected, because a `District` is a different height from the regions."
+    invariants_touched:
+      - partnership-single-root
+      - partnership-id-is-root-id
+      - meta-district-height
+      - meta-district-parent-is-meta-district
+      - district-parent-is-meta-district
+      - moa-governing-agreement
+      - partnership-admin-same-height
+      - partnership-admin-within-partnership
+      - admins-appoint-within-own-scope
+      - map-accelerator-needs-nwea-id
+      - new-district-gets-kad-offering
+      - changes-are-audited
+
+  - name: Nightly roster sync
+    description: >-
+      A district's roster provider sends its current roster, and a roster job
+      turns it into schools, rostered users and rostered classrooms.
+    actors: [RosterProvider]
+    steps:
+      - "A `RosterJob` starts for a `District` rostered through Clever and HIPR whose roster syncing is turned on; no other `RosterJob` for that `District` is running."
+      - "The job merges both `RosterProvider` feeds into one `CombinedRoster`; a teacher listed by both feeds appears in it once."
+      - "Two different students in the `CombinedRoster` share an email address, so the second gets the address with a plus sign and their roster ID, and each keeps their own record."
+      - "The `CombinedRoster` lists two schools, so the job creates two `School` records in the `District`."
+      - "It creates a `RosteredUser` for each person, with their roles and schools, all in the same `District`."
+      - "One `RosteredUser` is a district admin, so they administer both `School` records."
+      - "Another person is a school admin and a district admin who is also a co-teacher of one class. Their `RosteredUser` holds all three roles, and because they teach, their primary role is teacher."
+      - "Every student in the `CombinedRoster` holds only the student role, which is also their primary role."
+      - "A support admin with roster source khan_admin is missing from the feeds, but rostering keeps their `RosteredUser`."
+      - "It creates a `RosteredClassroom` for each class, with its `School`, teachers and students."
+      - "One class has a single teacher and no primary teacher in the feed, so that teacher becomes its `PrimaryTeacher`."
+      - "Another class has two co-teachers and no primary teacher, so the first co-teacher is promoted to `PrimaryTeacher`. A third class lists no teachers at all and is rejected."
+      - "The `District` restricts parent coaches, so the sync removes every parent coaching relationship between its students and accounts that are not the district's activated staff."
+      - "Each change is written with its audit log, and the `RosterJob` records the counts of what it created."
+    invariants_touched:
+      - one-roster-job-at-a-time
+      - nightly-sync-only-when-enabled
+      - rosters-merged-before-records
+      - shared-email-kept-distinct
+      - school-same-district
+      - rostered-user-one-district
+      - district-admin-administers-all-schools
+      - primary-role-is-held
+      - staff-roles-combine
+      - teaching-makes-teacher-primary
+      - students-and-teachers-kept-apart
+      - khan-admin-records-kept
+      - rostered-classroom-same-district
+      - primary-teacher-is-a-teacher
+      - sole-teacher-is-primary
+      - synced-class-has-primary-teacher
+      - synced-student-holds-no-other-role
+      - restricted-coaches-removed-nightly
+      - changes-are-audited
+
+  - name: Teacher activates their roster record
+    description: >-
+      A rostered teacher signs in for the first time and their roster record
+      is linked to their Khan Academy account and class.
+    actors: [Teacher]
+    steps:
+      - "A `Teacher` whose `RosteredUser` is not yet activated receives an activation email."
+      - "They sign in with their `identity.KhanAccount`, which links the `RosteredUser` to it and activates it."
+      - "Their `RosteredClassroom` is linked to a new `teaching.Classroom`, with its rostered students."
+      - "They also have an older grassroots `teaching.Classroom` whose students all have `RosteredUser` records in the `District`, so it is upgraded into a `RosteredClassroom` with roster source class_upgrade. They become its `PrimaryTeacher`, and it gets the `District`'s offerings except the MAP and assessment ones. The upgrade happens because the `District` is rostered through Clever and the class was created this school year."
+      - "Later a student with no `RosteredUser` in the `District` joins that class, so it is downgraded back to a grassroots `teaching.Classroom`."
+      - "In a second, teacher-directed `District`, the same teacher marks one of their own classes as a district class. Another teacher who does not teach it cannot mark it."
+      - "The same person is also rostered by a second `District`; that `District` has its own `RosteredUser` for them, which links to the same `identity.KhanAccount`."
+    invariants_touched:
+      - rostered-user-activated-when-linked
+      - class-upgrade-needs-everyone-rostered
+      - upgrading-teacher-is-primary
+      - class-upgrade-drops-assessment-offerings
+      - class-upgrade-centralized-current-year
+      - upgraded-class-downgraded
+      - marking-teacher-teaches-class
+      - rostered-user-one-district
+      - changes-are-audited
+
+  - name: One person under two email addresses
+    description: >-
+      A teacher reaches a district under two email addresses and with two
+      Khan accounts; rostering and deduplication bring them back to one
+      roster record and one account.
+    actors: [RosterProvider, Admin, Support]
+    steps:
+      - "Clever lists a `Teacher` under their school email, and ClassLink under a personal one. Both feeds are merged into one `CombinedRoster`, where the teacher is one person, so the `District` gets one `RosteredUser`."
+      - "The teacher already has two `identity.KhanAccount` records: one signs in with the school email, the other carries their Clever ID."
+      - "A message asks deduplication to check the `RosteredUser`. It keeps the `identity.KhanAccount` whose sign-in email matches the district email and marks the other as a duplicate that support can still find."
+      - "Later an `Admin` rosters the same teacher again under a third email; because their `identity.KhanAccount` already has a live `RosteredUser` in the `District`, that record is reused instead of a new one being created."
+      - "Separately, a mistake leaves the teacher with two `RosteredUser` records pointing to the same `identity.KhanAccount`. Deduplication identifies them, with the context to tell them apart, and notifies `Support` in the `DedupeChannel`."
+      - "`Support` remove the duplicate `RosteredUser` by hand, which is recorded in its audit log."
+    invariants_touched:
+      - rosters-merged-before-records
+      - duplicate-accounts-marked
+      - rostered-user-reused-across-emails
+      - duplicate-rostered-users-removed-by-support
+      - rostered-user-one-district
+      - changes-are-audited
+
+  - name: A class drops out of the roster
+    description: >-
+      A class disappears from a district's roster and is removed only after a
+      grace period.
+    actors: [RosterProvider]
+    steps:
+      - "A nightly `RosterJob` no longer finds a `RosteredClassroom` in the `RosterProvider`'s feed."
+      - "The `RosteredClassroom` enters a grace period; its `teaching.Classroom` stays usable and shows a notice that it will be removed."
+      - "When the grace period ends, the `teaching.Classroom` is removed and the `RosteredClassroom` is marked deleted."
+    invariants_touched:
+      - rostered-classroom-grace-period
+      - changes-are-audited
+
+  - name: Admin co-teaches a class
+    description: >-
+      A school admin gets temporary access to help in a class they do not
+      teach.
+    actors: [Admin]
+    steps:
+      - "A school `Admin` in the `District` gives themselves an `AdminCoTeacherGrant` for a `RosteredClassroom` in their school that they do not teach; they cannot grant one to anyone else."
+      - "While the grant is live they are an `AdminCoTeacher` and can see and help in the `teaching.Classroom`, without being added to its teachers on the roster."
+      - "The class's second rostered teacher, who is not its `PrimaryTeacher`, is also a `CoTeacher`, without needing any grant."
+      - "At its expiry time the `AdminCoTeacherGrant` stops giving access, with no action needed."
+    invariants_touched:
+      - co-teacher-grant-self-service
+      - co-teacher-grant-expires
+      - co-teacher-is-admin-in-district
+      - co-teacher-not-a-teacher
+      - other-teachers-are-co-teachers
+      - primary-teacher-is-a-teacher
+
+  - name: An agreement runs out
+    description: >-
+      A district's agreement ends, is suspended for a year and then expires,
+      while a sister district has no agreement on record at all.
+    actors: [KhanStaff, Admin, Student]
+    steps:
+      - "A `District`'s own `MemorandumOfAgreement` has an expiry date and a later extension date, so it ends on the extension date."
+      - "The day after that end the agreement is suspended. The `District`'s students lose Khanmigo access and their usage stops flowing into the `AdminDashboard`, but its schools, rostered users and rostered classrooms are all kept."
+      - "An `Admin` who administers only this `District` loses their `AdminDashboard`. Another `Admin` who also administers a `District` in a second `Partnership` with a live agreement keeps the dashboard, but no longer sees this one in it."
+      - "Child `District` nodes of a `MetaDistrict` whose agreement is suspended, and that have no agreement of their own, are suspended with it; a child with its own active agreement keeps its access."
+      - "If the agreement is renewed during the 12 months, every `PremiumFeature` comes back and no data has been lost."
+      - "It is not renewed, so 12 months after the end the agreement expires and the partnership's data is purged: the `District` is deleted, and its `School`, `RosteredUser` and `RosteredClassroom` records go with it."
+      - "The `identity.KhanAccount` of each `Student` below the `AgeGate` is purged with it, except a `LinkedAccount` that existed before the `District` onboarded."
+      - "A `Student` above the `AgeGate` keeps the data in their own `identity.KhanAccount`, which is no longer solely the partnership's data."
+      - "The school system later signs again. The expired agreement cannot be renewed, so `KhanStaff` build a new `Partnership` from scratch."
+      - "A second `District` in another `Partnership` has no `MemorandumOfAgreement` on itself or any ancestor; it keeps its access to every `PremiumFeature` but is flagged as needing action, until `KhanStaff` record the missing agreement with its contact emails stored encrypted."
+    invariants_touched:
+      - moa-end-date
+      - moa-suspended-for-twelve-months
+      - moa-suspended-loses-premium-features
+      - admin-dashboard-follows-live-partnerships
+      - moa-inherited-state-applies
+      - moa-governing-agreement
+      - moa-suspension-reversible
+      - moa-expiry-purges-data
+      - moa-expired-loses-premium-features
+      - district-deletion-cascades
+      - under-age-accounts-purged
+      - linked-accounts-exempt-from-purge
+      - over-age-student-keeps-own-data
+      - moa-expiry-is-final
+      - moa-missing-keeps-premium-features
+      - moa-contacts-encrypted
+
+  - name: A test partnership is marked and a district is downgraded
+    description: >-
+      Test data is kept apart, and a downgraded district takes its roster
+      with it.
+    actors: [KhanStaff]
+    steps:
+      - "`KhanStaff` mark the root of a `Partnership` as test data, so every node in it is treated as test data."
+      - "Later they downgrade one `District` in a real `Partnership`."
+      - "Its `School`, `RosteredUser`, `RosteredClassroom`, `RosterJob` and `MemorandumOfAgreement` records are treated as deleted along with it."
+    invariants_touched:
+      - partnership-test-flag-inherited
+      - district-deletion-cascades
+      - changes-are-audited

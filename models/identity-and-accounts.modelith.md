@@ -152,6 +152,11 @@ A request to delete a `KhanAccount`, made by the person or raised automatically 
 
 A pending proof that a person controls an email address they want to add to their account: a link sent to the address that adds it as a `SignInEmail` when followed. The code calls it UnverifiedAuthEmail.
 
+**Invariants**
+
+- **verification-requires-reauth-and-available-address** — Requesting an `EmailVerification` requires a signed-in non-`Phantom` `KhanAccount` to reauthenticate, an address that is not already a `SignInEmail` on any account and has no creation `AccountBlock`, and — unless a district owns data on the account — a `PrimaryEmail` that is no longer in `PendingSignup`.
+- **verification-bound-to-requesting-account** — An `EmailVerification` is keyed to the `KhanAccount` and address that requested it, can be redeemed by link only by that account while it is not `UnderAge` (or by `Support` without the link), and is deleted when redeemed or when its link is used after another account has claimed the address as a `SignInEmail`.
+
 ### `ExternalIdentity`
 
 An account at another provider (Apple, Clever, Facebook, Google, Microsoft or Walmart) linked to a `KhanAccount` so the person can sign in through it. The code stores these as provider IDs on UserSignupAndLogin. ClassLink sign-in is not one: it goes through a district roster record instead.
@@ -332,8 +337,8 @@ A teacher adds a second email address and links their Google account.
 
 **Steps**
 
-1. A teacher asks to add their school address; an `EmailVerification` is sent to it.
-2. They follow the link, and the address becomes a second `SignInEmail`; they make it their `PrimaryEmail`.
+1. A teacher with a verified `PrimaryEmail` reauthenticates and asks to add their unclaimed school address; an `EmailVerification` keyed to their `KhanAccount` and address is sent to it.
+2. They follow the link while signed in to that account, so the `EmailVerification` is deleted and the address becomes a second `SignInEmail`; they make it their `PrimaryEmail`.
 3. They link their Google account. They are asked to sign in again first, and the Google account becomes an `ExternalIdentity` of theirs.
 4. A colleague later tries to link the same Google account to their own `KhanAccount`, and is refused.
 5. The teacher signs out on a shared computer, which invalidates that `Session`.
@@ -341,6 +346,8 @@ A teacher adds a second email address and links their Google account.
 
 **Invariants touched**
 
+- **verification-requires-reauth-and-available-address** — Requesting an `EmailVerification` requires a signed-in non-`Phantom` `KhanAccount` to reauthenticate, an address that is not already a `SignInEmail` on any account and has no creation `AccountBlock`, and — unless a district owns data on the account — a `PrimaryEmail` that is no longer in `PendingSignup`.
+- **verification-bound-to-requesting-account** — An `EmailVerification` is keyed to the `KhanAccount` and address that requested it, can be redeemed by link only by that account while it is not `UnderAge` (or by `Support` without the link), and is deleted when redeemed or when its link is used after another account has claimed the address as a `SignInEmail`.
 - **sign-in-email-proven** — An address becomes a `SignInEmail` only when the person follows its `EmailVerification`, or `Support` verify it for them.
 - **primary-email-is-sign-in-email** — A `KhanAccount`'s `PrimaryEmail` is one of its `SignInEmail` addresses.
 - **linking-needs-reauthentication** — Linking an `ExternalIdentity` to a `KhanAccount` that is already signed in requires the person to sign in again first.

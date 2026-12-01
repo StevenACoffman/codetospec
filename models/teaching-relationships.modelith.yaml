@@ -189,7 +189,9 @@ entities:
           both types at once when the coachee side removes them, though
           the teacher side never removes a parent. This follows the
           inconsistent ways the frontend lets people manage coaches, and is
-          due to be revisited.
+          due to be revisited: once `ParentLink` is split out of
+          `CoachingRelationship`, removing a coach will keep any
+          `ParentLink` between the two accounts.
       - id: coach-above-age-gate
         statement: >-
           The `Coach` of a `CoachingRelationship` is not under the age gate.
@@ -211,10 +213,9 @@ entities:
           Removing a `Coachee` from every `Classroom` they share with a
           `Coach` leaves their `CoachingRelationship` in place, except for
           a `DistrictSyncedClass`, where the teacher type is removed when the
-          last shared class goes. This is deliberate, so a teacher can move
-          students between classes without losing them, but such classless
-          coachees no longer appear in Khan Academy Classroom, so the rule
-          is probably vestigial.
+          last shared class goes. This is deliberate, so a teacher managing
+          their grassroots rosters can add those students into new
+          classrooms without losing them.
       - id: protected-coaches-kept
         statement: >-
           A `Coachee` cannot remove their `ManagingParent`, and cannot

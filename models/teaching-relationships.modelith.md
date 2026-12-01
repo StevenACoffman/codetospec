@@ -126,12 +126,12 @@ The bond between one `Coach` and one `Coachee`, which lets the coach see the coa
 
 **Invariants**
 
-- **one-relationship-per-pair** — There is at most one `CoachingRelationship` for any `Coach` and `Coachee`, whatever types it carries. Removing a coach deletes the whole relationship, so a parent who is also a teacher loses both types at once when the coachee side removes them, though the teacher side never removes a parent. This follows the inconsistent ways the frontend lets people manage coaches, and is due to be revisited.
+- **one-relationship-per-pair** — There is at most one `CoachingRelationship` for any `Coach` and `Coachee`, whatever types it carries. Removing a coach deletes the whole relationship, so a parent who is also a teacher loses both types at once when the coachee side removes them, though the teacher side never removes a parent. This follows the inconsistent ways the frontend lets people manage coaches, and is due to be revisited: once `ParentLink` is split out of `CoachingRelationship`, removing a coach will keep any `ParentLink` between the two accounts.
 - **coach-above-age-gate** — The `Coach` of a `CoachingRelationship` is not under the age gate.
 - **coachee-consents-to-coaches** — A `CoachingRelationship` can be added only if the `Coachee` may change their coaches, or their parent has turned that off but the `Coach` shares a .org or .edu email domain with them. Being a student does not stop an account from coaching another.
 - **self-coaching-allowed** — An account may coach itself, and a `Teacher` may join their own `Classroom` as a `Student`.
 - **coachee-limit** — A `Coach` has at most 1000 `Coachee` accounts.
-- **classless-relationships-survive** — Removing a `Coachee` from every `Classroom` they share with a `Coach` leaves their `CoachingRelationship` in place, except for a `DistrictSyncedClass`, where the teacher type is removed when the last shared class goes. This is deliberate, so a teacher can move students between classes without losing them, but such classless coachees no longer appear in Khan Academy Classroom, so the rule is probably vestigial.
+- **classless-relationships-survive** — Removing a `Coachee` from every `Classroom` they share with a `Coach` leaves their `CoachingRelationship` in place, except for a `DistrictSyncedClass`, where the teacher type is removed when the last shared class goes. This is deliberate, so a teacher managing their grassroots rosters can add those students into new classrooms without losing them.
 - **protected-coaches-kept** — A `Coachee` cannot remove their `ManagingParent`, and cannot remove any coach while their parent has turned off their right to change coaches.
 
 ### `EmailInvitation`
@@ -248,7 +248,7 @@ A grassroots teacher creates a classroom and students join it.
 - **joining-a-class-approves** — An under-age student who joins a `Classroom` with its `SignupCode` is approved by its first teacher, and their parent is emailed.
 - **approval-within-seven-days** — An under-age student's account must be approved within seven days of sign-up.
 - **co-teachers-added-by-staff** — Only `KhanStaff` can add a co-teacher to a `Classroom`.
-- **classless-relationships-survive** — Removing a `Coachee` from every `Classroom` they share with a `Coach` leaves their `CoachingRelationship` in place, except for a `DistrictSyncedClass`, where the teacher type is removed when the last shared class goes. This is deliberate, so a teacher can move students between classes without losing them, but such classless coachees no longer appear in Khan Academy Classroom, so the rule is probably vestigial.
+- **classless-relationships-survive** — Removing a `Coachee` from every `Classroom` they share with a `Coach` leaves their `CoachingRelationship` in place, except for a `DistrictSyncedClass`, where the teacher type is removed when the last shared class goes. This is deliberate, so a teacher managing their grassroots rosters can add those students into new classrooms without losing them.
 - **classroom-limit-per-teacher** — A `Teacher` teaches at most 100 `Classroom` records, counting those they co-teach.
 - **student-limit-per-classroom** — A `Classroom` has at most 200 students. Adding a coach through a full class still creates the `CoachingRelationship` and only refuses the class join; this was intended, so the coach keeps access, but whether to keep it is undecided.
 - **teaching-changes-recompute-roles** — Creating or deleting a `Classroom`, adding or removing a `Teacher`, or a change to its Google Classroom roster sync asks Identity and accounts to recompute the computed roles of the teachers involved, including whether each is a `GoogleClassroomTeacher`.
@@ -279,7 +279,7 @@ A parent creates their child's account, a second parent joins, and the first lat
 - **under-age-child-keeps-parent** — A parent cannot unlink themselves from a `Child` who is under the age gate.
 - **deleted-parent-becomes-pending** — When a `Parent` deletes their account, each of their parent relationships becomes a `PendingParentInvite` with their email address; a parent with no email address cannot be turned into one.
 - **no-self-parenting** — No account is its own parent.
-- **one-relationship-per-pair** — There is at most one `CoachingRelationship` for any `Coach` and `Coachee`, whatever types it carries. Removing a coach deletes the whole relationship, so a parent who is also a teacher loses both types at once when the coachee side removes them, though the teacher side never removes a parent. This follows the inconsistent ways the frontend lets people manage coaches, and is due to be revisited.
+- **one-relationship-per-pair** — There is at most one `CoachingRelationship` for any `Coach` and `Coachee`, whatever types it carries. Removing a coach deletes the whole relationship, so a parent who is also a teacher loses both types at once when the coachee side removes them, though the teacher side never removes a parent. This follows the inconsistent ways the frontend lets people manage coaches, and is due to be revisited: once `ParentLink` is split out of `CoachingRelationship`, removing a coach will keep any `ParentLink` between the two accounts.
 
 ### Coaching outside a class
 
@@ -323,7 +323,7 @@ A teacher's classes come from Google Classroom and from their district.
 - **google-classroom-single-teacher** — A `Classroom` linked to Google Classroom is linked by a teacher who is not under the age gate, gains students from it but never loses them through it, and loses the link when a teacher is removed, since Google classes have no co-teachers here.
 - **invitation-linked-on-verification** — When someone verifies an email address, each `EmailInvitation` to it becomes a `CoachingRelationship` if it was already accepted (such as one created by a Google Classroom import), and a `CoachRequest` otherwise.
 - **synced-class-closed-to-codes** — No one can join a `DistrictSyncedClass` with its `SignupCode`, and its students cannot be removed by hand.
-- **classless-relationships-survive** — Removing a `Coachee` from every `Classroom` they share with a `Coach` leaves their `CoachingRelationship` in place, except for a `DistrictSyncedClass`, where the teacher type is removed when the last shared class goes. This is deliberate, so a teacher can move students between classes without losing them, but such classless coachees no longer appear in Khan Academy Classroom, so the rule is probably vestigial.
+- **classless-relationships-survive** — Removing a `Coachee` from every `Classroom` they share with a `Coach` leaves their `CoachingRelationship` in place, except for a `DistrictSyncedClass`, where the teacher type is removed when the last shared class goes. This is deliberate, so a teacher managing their grassroots rosters can add those students into new classrooms without losing them.
 - **deleting-classroom-keeps-relationships** — Deleting a `Classroom` removes it from every request, invitation and `CoachingRelationship` that names it, but the relationships themselves remain.
 - **founder-stays** — The founding teacher of an older `Classroom` cannot be removed from its teachers.
 

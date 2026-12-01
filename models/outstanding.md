@@ -6,24 +6,28 @@ names the webapp services and districts-jobs modules it covers, and the
 finding it addresses from `../webapp_bounded_contexts.md` (webapp) or
 `../districts_jobs_bounded_contexts.md` (districts-jobs).
 
-- [ ] **Identity and accounts** (webapp `users`). Drafted in
+- [x] **Identity and accounts** (webapp `users`). Drafted in
   `identity-and-accounts.modelith.yaml`. Settled: ages vary by country (US:
   age gate 13, adulthood 18; other countries are a planned feature in active
-  development); the temporary-domain check stays fail-open. Still open: two
-  product decisions, on accounts with no birthdate staying under the age
-  gate, and on teachers with no birthdate getting no role (see "Code
-  findings"). A shared vocabulary model
+  development); the temporary-domain check stays fail-open; accounts with no
+  birthdate staying under the age gate (and keeping their current age-gate
+  state when a birthdate is cleared or updated unless the transition rules
+  allow it) and non-district teachers with no birthdate getting no computed
+  role (with roles recomputed when evidence changes) match the intended
+  product behavior. A shared vocabulary model
   for `KhanAccount`, the age gate and linked accounts, imported by every
   other model. Settles where user roles live (webapp finding 2).
-- [ ] **Teaching relationships** (webapp `coaches`). Drafted in
+- [x] **Teaching relationships** (webapp `coaches`). Drafted in
   `teaching-relationships.modelith.yaml`; review answers applied. Records
   current behaviour; parent links are due to be split out (see "Changes to
-  existing models"). `Classroom`,
-  `CoachCoacheePair`, `ParentChildPair`, `CoachRequest`, `EmailInvitation`.
-  Holds the confirmed coaching rule (a student may coach a student when the
-  coach is above the age gate and the coachee may change their coaches) and
-  the grassroots classroom rules (no primary teacher, may have no teachers,
-  owner is the founder or first teacher).
+  existing models"). `Classroom`, `CoachCoacheePair` (`CoachingRelationship`),
+  `ParentLink` (derived from the parent type of a `CoachingRelationship`),
+  `CoachRequest`, `EmailInvitation`. Holds the confirmed coaching rule (a
+  student may coach a student when the coach is above the age gate and the
+  coachee may change their coaches) and the grassroots classroom rules (no
+  primary teacher, may have no teachers, owner is the founder or first
+  teacher, and classless coaching relationships survive so teachers can
+  re-add those students into new classrooms).
 - [x] **Teacher feature access** (the `districts` `classroom_features`
   evaluator). Drafted in `teacher-feature-access.modelith.yaml`, moved out
   of Teaching relationships. Which teacher features a person gets, from
@@ -104,8 +108,11 @@ finding it addresses from `../webapp_bounded_contexts.md` (webapp) or
   direction: parent-child links and teacher-student connections become
   distinct concepts, matching the Family and Classroom products and
   separating personal from institutional accounts. Today one
-  `CoachingRelationship` carries both types, and removal treats them
-  inconsistently. Splitting `ParentLink` out of `CoachingRelationship`
+  `CoachingRelationship` (`CoachCoacheePair`, whose `coach_type` holds
+  parent, teacher or both) carries both, and removing a coach deletes the
+  whole relationship, so a parent who is also a teacher loses both types at
+  once. After `ParentLink` is split out of `CoachingRelationship`, removing
+  a coach will keep any `ParentLink` between the two accounts. Splitting it
   changes an existing model. Agreed: write it as a separate target-state
   model once the parent revamp's design (due February 2027) is settled,
   and keep Teaching relationships true to current code.
@@ -249,8 +256,8 @@ rather than intent.
 
 ## Housekeeping
 
-- [ ] Commit the models, reports, context maps and analysis scripts under
-  `~/Documents/agent-orange/write/` when ready.
+- [x] Commit the models, reports, context maps and analysis scripts under
+  `~/Documents/agent-orange/write/`. Done 2026-12-01.
 
 ## Later, if needed
 

@@ -1,0 +1,841 @@
+# yaml-language-server: $schema=https://modelith.sh/schema/domain-model/v1.json
+kind: DomainModel
+version: v1
+title: Learning Paths and External Test Results
+description: >-
+  How Khan Academy ingests external and internal test results, maps their
+  instructional areas and score bands to Khan Academy courses, recommends and
+  reconciles per-student learning-path placements, syncs unit-mastery
+  assignments for placed students, and notifies teachers through actionable
+  insights. The model is split across four webapp services (`districts`,
+  `assessments`, `coaches`, `progress-reports`) and three districts-jobs
+  modules (`pull-test-results`, `pull-demographics`,
+  `instructional-area-gen`), covering both NWEA MAP Accelerator (KMAP) and
+  Khan Academy Assessments (ASSESSMENT) learning paths (webapp finding 4,
+  districts-jobs findings 3 and 6). District roster records come from District
+  partnerships; classrooms and accounts come from Teaching relationships and
+  Identity and accounts.
+
+imports:
+  - scope: identity
+    path: ./identity-and-accounts.modelith.yaml
+  - scope: teaching
+    path: ./teaching-relationships.modelith.yaml
+  - scope: partnerships
+    path: ./district-partnerships.modelith.yaml
+
+glossary:
+  Student: "An activated `partnerships.RosteredUser` with the student role who is enrolled in a `partnerships.RosteredClassroom`."
+  Teacher: "A teacher of a `teaching.Classroom` linked to a `partnerships.RosteredClassroom`, or a district or school administrator managing placements for the classroom."
+  KhanStaff: "Khan Academy employees and engineers who maintain external test catalogs, score bands, course mappings, and instructional-area mappings."
+  Scheduler: "The automated jobs and Pub/Sub handlers in webapp and districts-jobs, including `pull-test-results`, `pull-demographics`, nightly `sync-lp-assessments`, and placement insight handlers."
+  NweaOdataFeed: "NWEA's Informatica OData v4 feed (`TEST_EVENTS_KHAN`), from which `pull-test-results` downloads district MAP test events."
+  NweaSftpServer: "NWEA's research SFTP server (`download.nwea.org`), from which `pull-demographics` downloads zipped demographic CSV archives."
+  AssignmentsService: "The webapp `assignments` service, where approved `LearningPathsPlacement` records are reconciled into placement-subtype unit-mastery assignments."
+  CourseUnit: "A Khan Academy course and its first mastery-enabled unit in the `content` service, targeted by a `CourseMapping` and assigned by a `LearningPathsPlacement`."
+
+enums:
+  LearningPathTestType:
+    description: >-
+      The assessment family a `LearningPathTest` belongs to (LearningPathTestType
+      in GraphQL and ExternalTestType in `districts`).
+    values:
+      - name: MAP
+        definition: "An NWEA MAP Growth math test (2-5/6+ `x29k6`, Algebra 1 `x3kl8`, or Geometry `x2w28`), backed by ExternalTest kinds in `districts` Datastore."
+      - name: ASSESSMENT
+        definition: "A Khan Academy Interim Assessment series configured for Learning Paths in the `assessments` service's `learning_paths` schema."
+      - name: SAT
+        definition: "Reserved in the GraphQL enum for SAT tests; not supported by Learning Paths test or placement queries."
+
+  PlacementStatus:
+    description: >-
+      Whether a student's `LearningPathsPlacement` on a `TestStrand` has an
+      active assigned course or is awaiting placement (LearningPathsPlacementStatus).
+    values:
+      - name: EMPTY
+        definition: "No course and unit are currently assigned (`courseId` and `unitId` are empty), or the placement was soft-deleted without a newer score."
+      - name: ACTIVE
+        definition: "A course and unit are currently assigned (`courseId` and `unitId` are non-empty) and the placement is not soft-deleted."
+
+  RecommendationReason:
+    description: >-
+      Why a `LearningPathsPlacement` recommends a particular band, course, and
+      unit (LearningPathsPlacementRecommendationReason).
+    values:
+      - name: GRADE
+        definition: "An empty MAP placement with no test score recommends the band matching the student's rostered grade level."
+      - name: DEFAULT
+        definition: "An empty ASSESSMENT placement on a strand the student was not assessed on recommends the strand's default band (`is_default = true`)."
+      - name: SCORE
+        definition: "A test result on an empty placement, or a test result newer than the placement's `scoreDate`, recommends the course mapped to the score's band."
+      - name: MASTERY
+        definition: "An active placement whose current unit mastery progress exceeds 80 percent, with no overriding newer score, recommends the next higher band on the same strand."
+
+  PlacementAuditAction:
+    description: >-
+      The lifecycle change recorded in a `LearningPathsPlacementAuditLog` entry
+      (PlacementAuditLogAction).
+    values:
+      - name: CREATION
+        definition: "A `LearningPathsPlacement` record was created."
+      - name: UPDATE
+        definition: "An existing `LearningPathsPlacement` record's course, unit, band, or score was updated, or restored from soft deletion."
+      - name: SOFT_DELETION
+        definition: "A `LearningPathsPlacement` was soft-deleted (`deletedAt` set) during stale-placement cleanup."
+      - name: HARD_DELETION
+        definition: "A `LearningPathsPlacement` was permanently deleted from Datastore after its student's `partnerships.RosteredUser` was hard-deleted."
+
+  InsightKind:
+    description: >-
+      The kind of Learning Paths actionable insight created for classroom
+      teachers in the `coaches` service (InsightType).
+    values:
+      - name: learning_paths_recommendations
+        definition: "Notifies teachers of a classroom with manual placement approval (`autoAssignPlacements = false`) that students have pending `isNew` placement recommendations."
+      - name: learning_paths_auto_assigned
+        definition: "Notifies teachers of a classroom with automatic placement assignment (`autoAssignPlacements = true`) how many students had new recommendations auto-assigned."
+
+entities:
+  LearningPathTest:
+    definition: >-
+      A test blueprint configured for Learning Paths placement and reporting.
+      For MAP, it is stored as an ExternalTest entity in `districts`
+      Datastore (currently 2-5/6+ `x29k6`, Algebra 1 `x3kl8`, and
+      Geometry `x2w28`). For ASSESSMENT, it is a row in
+      `learning_paths.assessment_series` in the `assessments` PostgreSQL
+      database referencing `blueprints.assessment_series` and mapped to
+      classrooms through `user_data.assessment_series_classroom_mapping`. It
+      owns the `TestStrand`, `ScoreBand`, `TermGradeBandCutoff`, and
+      `CourseMapping` definitions that translate student scores into Khan
+      Academy courses.
+    attributes:
+      - name: testId
+        type: string
+      - name: name
+        type: string
+      - name: testType
+        type: LearningPathTestType
+      - name: isEnabled
+        type: boolean
+        description: "Always true for MAP tests; for ASSESSMENT, controlled by `learning_paths.assessment_series.is_enabled`."
+      - name: usesGradeLevel
+        type: boolean
+        description: "For ASSESSMENT series, whether band matching first filters to the band set nearest the student's rostered grade level (`learning_paths.assessment_series.uses_grade_level`)."
+    relationships:
+      - entity: TestStrand
+        cardinality: "1:1..n"
+        ownership: owned
+      - entity: ScoreBand
+        cardinality: "1:1..n"
+        ownership: owned
+      - entity: TermGradeBandCutoff
+        cardinality: "1:n"
+        ownership: owned
+        note: "Present on MAP tests that use term-and-grade-specific RIT cutoffs (such as 2-5/6+); absent on Algebra 1, Geometry, and ASSESSMENT series."
+      - entity: CourseMapping
+        cardinality: "1:1..n"
+        ownership: owned
+      - entity: partnerships.RosteredClassroom
+        cardinality: "n:n"
+        role: "mappedToClassroom"
+        note: "For ASSESSMENT tests, `user_data.assessment_series_classroom_mapping` links assessment series to classrooms; for MAP tests, every KMAP classroom has access to all three MAP tests."
+    invariants:
+      - id: supported-learning-path-test-types
+        statement: >-
+          Every `LearningPathTest` used for placement and reporting has
+          `testType` equal to MAP or ASSESSMENT; SAT is rejected.
+      - id: disabled-assessment-series-excluded
+        statement: >-
+          An ASSESSMENT `LearningPathTest` with `isEnabled` set to false is
+          excluded from classroom Learning Paths eligibility, student score
+          queries, and placement calculations.
+    actions:
+      - name: configureAssessmentSeriesForLearningPaths
+        actor: KhanStaff
+        preserves: [supported-learning-path-test-types, disabled-assessment-series-excluded]
+        description: >-
+          Enable or disable an assessment series in `learning_paths.assessment_series` and configure its strands, score bands, and course mappings.
+
+  TestStrand:
+    definition: >-
+      An instructional area or reporting category within a `LearningPathTest`
+      along which students receive separate scores and independent course
+      placements. Stored as ExternalTestStrand in `districts` Datastore for
+      MAP tests (four strands per test, ordered by `index`) and as
+      `reporting.reporting_category` in `assessments` PostgreSQL for
+      ASSESSMENT series. In `districts-jobs`, `instructional-area-gen`
+      generates the Go lookup table from NWEA instructional-area CSVs and
+      `pull-test-results` uses `mapInfoMap` to normalize NWEA `khanGoal` names
+      onto MAP `TestStrand` IDs.
+    attributes:
+      - name: strandId
+        type: string
+      - name: name
+        type: string
+      - name: index
+        type: integer
+    invariants:
+      - id: strand-belongs-to-single-test
+        statement: >-
+          Each `TestStrand` belongs to one `LearningPathTest` and has a stable
+          display order (`index`) within that test.
+
+  ScoreBand:
+    definition: >-
+      A named score tier or grade-level tier within a `LearningPathTest`, such
+      as a grade band (`2`, `3`, `4`, `5`, `6`, `7`, `8`) or readiness tier
+      (Developing, On Track, Ready, Ready+). Stored as
+      ExternalTestBand in `districts` Datastore for MAP tests and as
+      `learning_paths.band` in `assessments` PostgreSQL for ASSESSMENT
+      series. Its ascending score order (`minScore` to `maxScore`) determines
+      both score-based placement and the next band recommended on mastery.
+    attributes:
+      - name: bandId
+        type: string
+      - name: name
+        type: string
+      - name: gradeLevel
+        type: string
+      - name: minScore
+        type: integer
+        description: "The inclusive lower score bound (`band_low_score` on ExternalTestBand, `min_score` on `learning_paths.band`)."
+      - name: maxScore
+        type: integer
+        description: "The inclusive upper score bound (`band_high_score` on ExternalTestBand, `max_score` on `learning_paths.band`)."
+      - name: isDefault
+        type: boolean
+        description: "For ASSESSMENT bands (`learning_paths.band.is_default`), whether this band is used when a student has no score for a reporting category."
+    invariants:
+      - id: score-band-bounds-ordered
+        statement: >-
+          Every `ScoreBand` has `minScore` less than or equal to `maxScore`, and
+          bands within a `LearningPathTest` are ordered by ascending `minScore`
+          to determine the next higher band for mastery promotion.
+
+  TermGradeBandCutoff:
+    definition: >-
+      A date-window and rostered-grade-specific RIT score range that maps a
+      student's `MapTestResult` on a MAP `LearningPathTest` to a `ScoreBand`
+      when simple test-wide band ranges do not suffice (ExternalTestTermGradeBandScore
+      in `districts` Datastore, used for the 2-5/6+ MAP test).
+    attributes:
+      - name: startDate
+        type: timestamp
+      - name: endDate
+        type: timestamp
+      - name: rosteredGrade
+        type: string
+      - name: lowScore
+        type: integer
+      - name: highScore
+        type: integer
+    relationships:
+      - entity: ScoreBand
+        cardinality: "n:1"
+        role: "targetBand"
+    invariants:
+      - id: term-grade-band-cutoff-matching
+        statement: >-
+          When a MAP `LearningPathTest` defines `TermGradeBandCutoff` entries,
+          a student's strand RIT score resolves to a `ScoreBand` only through a
+          `TermGradeBandCutoff` whose date window covers the result's
+          `createdAt`, whose `rosteredGrade` equals the student's rostered
+          grade level, and whose `[lowScore, highScore]` range contains the RIT
+          score.
+
+  CourseMapping:
+    definition: >-
+      The rule linking a (`TestStrand`, `ScoreBand`) pair of a `LearningPathTest`
+      to the Khan Academy `CourseUnit` a student placed in that band on that
+      strand should work on. Stored as ExternalTestCourseMapping in
+      `districts` Datastore for MAP (keyed by test, strand, band, and locale
+      `en`), as `learning_paths.band_course_mapping` in `assessments`
+      PostgreSQL for ASSESSMENT, and mirrored in `map_course_strand` in
+      `progress-reports` PostgreSQL so district skills-progress reports can
+      look up courses by strand and band without cross-database joins.
+    attributes:
+      - name: courseDescriptor
+        type: string
+        description: "The Khan Academy course ID (`course_id`) or slug (`course_descriptor`), whose first mastery-enabled unit becomes the placement's `unitId`."
+      - name: locale
+        type: string
+      - name: reportingDomainId
+        type: string
+    relationships:
+      - entity: TestStrand
+        cardinality: "n:1"
+        role: "strand"
+      - entity: ScoreBand
+        cardinality: "n:1"
+        role: "band"
+    invariants:
+      - id: unique-course-per-strand-and-band
+        statement: >-
+          Within a `LearningPathTest` and locale, at most one `CourseMapping`
+          exists for any (`TestStrand`, `ScoreBand`) pair.
+      - id: reporting-course-mapping-projection-synced
+        statement: >-
+          Syncing an ASSESSMENT `LearningPathTest` into `progress-reports`
+          (`map_course_strand`) replaces all rows for that test ID inside a
+          single database transaction, writing one row per (`TestStrand`,
+          `ScoreBand`) pair ordered by ascending `minScore`.
+    actions:
+      - name: syncAssessmentCourseMappingsToReporting
+        actor: Scheduler
+        preserves: [reporting-course-mapping-projection-synced]
+        description: >-
+          Run `sync-lp-assessments` to replace the ASSESSMENT rows in `progress-reports`'s `map_course_strand` table from the `assessments` service.
+
+  MapTestResult:
+    definition: >-
+      A student's NWEA MAP Growth test event and per-strand RIT scores, stored
+      as `MapTestResult` in `districts` Datastore. Ingested from the
+      `NweaOdataFeed` by `pull-test-results` in `districts-jobs` (keyed by
+      `studentUdiId + testResultBid`), or created by `KhanStaff` in test
+      districts (keyed by `studentUdiId + testStartDate`). Band assignments are
+      not stored on `MapTestResult`; they are computed at read time from
+      `goalData`, the student's current rostered grade level, and the
+      `LearningPathTest`'s `TermGradeBandCutoff` or `ScoreBand` definitions.
+    attributes:
+      - name: id
+        type: string
+        description: "Datastore key name: `studentUdiId + testResultBid` for NWEA OData sync, or `studentUdiId + YYYYMMDDHHMMSS` for test-district creation."
+      - name: testResultBid
+        type: string
+      - name: studentNweaBid
+        type: string
+      - name: studentCleverId
+        type: string
+      - name: mapTestKey
+        type: string
+      - name: goalData
+        type: string
+        description: "JSON map from MAP `TestStrand` ID to `{rit_score}`."
+      - name: isGrowthMeasure
+        type: boolean
+      - name: measurementScale
+        type: string
+      - name: termName
+        type: string
+      - name: testStartDate
+        type: timestamp
+      - name: createdAt
+        type: timestamp
+      - name: updatedAt
+        type: timestamp
+      - name: expiresAt
+        type: timestamp
+        description: "Defaults to two years after `modificationTimestamp` when saved."
+    relationships:
+      - entity: partnerships.District
+        cardinality: "n:1"
+        role: "district"
+      - entity: partnerships.RosteredUser
+        cardinality: "n:1"
+        role: "`Student`"
+      - entity: LearningPathTest
+        cardinality: "n:1"
+        role: "mapTest"
+    invariants:
+      - id: map-pull-eligible-districts-only
+        statement: >-
+          `pull-test-results` ingests `MapTestResult` records only for
+          non-downgraded `partnerships.District` entities that have the KMAP
+          offering, a non-empty NWEA ID, and either roster syncing enabled or a
+          forced run.
+      - id: map-pull-matches-classroom-enrolled-student-deterministically
+        statement: >-
+          An NWEA OData test row matches a non-deleted student
+          `partnerships.RosteredUser` in the district who is enrolled in at
+          least one `partnerships.RosteredClassroom`, matching first by
+          `studentCleverId` and otherwise by `studentNweaBid`; when multiple
+          students in the district share the same Clever ID or NWEA BID, the row
+          is assigned deterministically to the student with the lexicographically
+          smallest UDI ID.
+      - id: map-pull-requires-recognized-strand-goals
+        statement: >-
+          An NWEA OData test row is saved as a `MapTestResult` only when its
+          district BID matches the district, it matches a student, and at least
+          one of its instructional areas carries a `khanGoal` string recognized
+          by `mapInfoMap`; otherwise the row is dropped (`wrong_district`,
+          `no_udi_match`, `no_instructional_areas`, `ia_no_khan_goal_data`, or
+          `ia_unrecognized_khan_goal`) and any instructional-area mismatch is
+          logged with a deterministic signature.
+      - id: map-pull-upserts-only-new-changed-or-corrupt-results
+        statement: >-
+          During `pull-test-results`, a `MapTestResult` is written to Datastore
+          and emits a MAP test scores ingested analytics event only if no record
+          with its key exists, its fields or `goalData` changed, or the existing
+          record has empty `goalData` or an empty strand key.
+      - id: latest-map-result-within-twelve-months
+        statement: >-
+          Placement and classroom score queries consider only `MapTestResult`
+          records whose `createdAt` is within the past 12 months, selecting per
+          (`Student`, `LearningPathTest`) the single result with the most recent
+          `createdAt`.
+      - id: manual-map-result-creation-restricted-to-test-districts
+        statement: >-
+          Direct creation of a `MapTestResult` via the `districts` service is
+          permitted only when the target `partnerships.District` is marked as a
+          test district (`isTest = true`).
+    actions:
+      - name: pullDistrictMapTestResults
+        actor: Scheduler
+        preserves:
+          - map-pull-eligible-districts-only
+          - map-pull-matches-classroom-enrolled-student-deterministically
+          - map-pull-requires-recognized-strand-goals
+          - map-pull-upserts-only-new-changed-or-corrupt-results
+        description: >-
+          Fetch NWEA OData test events for an active KMAP district, match students, map `khanGoal` instructional areas to MAP test keys and strands, upsert `MapTestResult` entities in batches of 500, send CEDAR ingestion events, and update the district's `lastTestPull` timestamp.
+      - name: createTestDistrictMapTestResult
+        actor: KhanStaff
+        preserves: [manual-map-result-creation-restricted-to-test-districts]
+        description: >-
+          Create a synthetic `MapTestResult` for a student in a test district.
+
+  NweaDemographicArchive:
+    definition: >-
+      A zipped CSV archive of NWEA research demographic data downloaded from the
+      `NweaSftpServer` (`/Comprehensive Data Files`), sanitized in place to
+      strip double quotes and ensure every row matches the CSV header column
+      count, and uploaded to the `nwea-demographic-data` Google Cloud Storage
+      bucket by `pull-demographics` in `districts-jobs`.
+    attributes:
+      - name: fileName
+        type: string
+      - name: remoteModifiedAt
+        type: timestamp
+      - name: bucketName
+        type: string
+    invariants:
+      - id: demographic-csv-header-column-count-enforced
+        statement: >-
+          Every CSV file inside an `NweaDemographicArchive` must parse cleanly
+          with the same number of fields on every record as its header row and
+          have all double-quote characters removed before the re-zipped archive
+          is uploaded to Cloud Storage.
+    actions:
+      - name: pullAndSanitizeDemographics
+        actor: Scheduler
+        preserves: [demographic-csv-header-column-count-enforced]
+        description: >-
+          Download zipped demographic CSVs from NWEA SFTP, preprocess known malformed teacher/class strings, strip double quotes, verify column counts, and upload the cleaned zip to `nwea-demographic-data`.
+
+  AssessmentStudentScore:
+    definition: >-
+      A student's latest completed scaled score on one `TestStrand` (reporting
+      category) of an ASSESSMENT `LearningPathTest`, derived in the
+      `assessments` service from `user_data.user_assessment`,
+      `user_data.user_assessment_reporting_category_score`, and
+      `reporting.reporting_category`.
+    derived: true
+    derivation: >-
+      For each student who has at least one completed assessment in an enabled
+      Learning Paths ASSESSMENT series within the past 12 months, cross-joins
+      all `TestStrand` reporting categories of the series and selects the most
+      recent completed assessment's `reporting_category_scaled_score` per
+      strand, resolving it to a `ScoreBand` and `CourseMapping`.
+    attributes:
+      - name: scaledScore
+        type: integer
+        description: "The student's `reporting_category_scaled_score` on the strand, or null when the student was not assessed on that reporting category."
+      - name: completedAt
+        type: timestamp
+    relationships:
+      - entity: partnerships.RosteredUser
+        cardinality: "n:1"
+        role: "`Student`"
+      - entity: LearningPathTest
+        cardinality: "n:1"
+        role: "assessmentSeries"
+      - entity: TestStrand
+        cardinality: "n:1"
+        role: "reportingCategory"
+      - entity: ScoreBand
+        cardinality: "n:1"
+        role: "resolvedBand"
+      - entity: CourseMapping
+        cardinality: "n:1"
+        role: "recommendedCourse"
+    invariants:
+      - id: assessment-score-requires-completed-attempt-within-twelve-months
+        statement: >-
+          Only `user_data.user_assessment` attempts with status COMPLETED and
+          `completed_at` within the past 12 months contribute to an
+          `AssessmentStudentScore`, and when multiple attempts exist for a
+          (`Student`, `TestStrand`), the one with the latest `completed_at` wins.
+      - id: assessment-unassessed-strand-uses-default-band
+        statement: >-
+          When a `Student` has completed at least one strand of an ASSESSMENT
+          `LearningPathTest` within the past 12 months but has no score on
+          another `TestStrand` of that series, that unassessed `TestStrand`
+          resolves to its default `ScoreBand` (`isDefault = true`).
+      - id: assessment-grade-level-band-uses-nearest-grade
+        statement: >-
+          When an ASSESSMENT `LearningPathTest` has `usesGradeLevel = true`,
+          an `AssessmentStudentScore` resolves against the `ScoreBand` set for
+          the grade level numerically nearest to the student's rostered grade
+          level (defaulting to grade 9 when the student's grade cannot be
+          parsed).
+
+  LearningPathsPlacement:
+    definition: >-
+      A student's placement on one `TestStrand` of one `LearningPathTest` within
+      one `partnerships.RosteredClassroom`, stored as `LearningPathsPlacement`
+      in `districts` Datastore and keyed by the SHA-256 hash of
+      `classroomDescriptor_testID_strandID_udiID`. It holds both the currently
+      approved assignment (`courseId`, `unitId`, `bandId`, `score`, `scoreDate`)
+      and the dynamically computed recommendation (`recommendedCourseId`,
+      `recommendedUnitId`, `recommendedBandId`, `reason`, `isNew`, `progress`),
+      and drives placement-subtype unit-mastery assignments in the
+      `AssignmentsService`.
+    attributes:
+      - name: id
+        type: string
+        description: "Hex-encoded SHA-256 of `<classroomDescriptor>_<testId>_<strandId>_<udiId>`."
+      - name: status
+        type: PlacementStatus
+        derived: true
+        derivation: >-
+          ACTIVE when `deletedAt` is null and both `courseId` and `unitId` are
+          non-empty; EMPTY otherwise.
+      - name: courseId
+        type: string
+      - name: unitId
+        type: string
+      - name: bandId
+        type: string
+      - name: score
+        type: integer
+      - name: scoreDate
+        type: timestamp
+      - name: deletedAt
+        type: timestamp
+      - name: progress
+        type: integer
+        derived: true
+        derivation: >-
+          The student's current unit mastery percentage on `unitId` from the
+          `progress` service when `status` is ACTIVE; 0 when EMPTY.
+      - name: recommendedBandId
+        type: string
+        derived: true
+        derivation: >-
+          The `ScoreBand` recommended by score, grade, default band, or mastery
+          promotion (`> 80%` unit progress).
+      - name: recommendedCourseId
+        type: string
+        derived: true
+        derivation: >-
+          The `CourseMapping.courseDescriptor` for (`strand`, `recommendedBandId`).
+      - name: recommendedUnitId
+        type: string
+        derived: true
+        derivation: >-
+          The first mastery-enabled unit of `recommendedCourseId`, or the next
+          unmastered unit in `courseId` when the student has mastered `unitId`
+          within the same course.
+      - name: recommendationReason
+        type: RecommendationReason
+        derived: true
+        derivation: >-
+          SCORE when driven by a new or newer test result, GRADE when an
+          empty MAP placement falls back to rostered grade, DEFAULT when an
+          empty ASSESSMENT placement falls back to the default band, or
+          MASTERY when unit progress exceeds 80 percent.
+      - name: isNewRecommendation
+        type: boolean
+        derived: true
+        derivation: >-
+          True when an unapproved recommendation requires teacher action (or
+          auto-assignment): initial GRADE, DEFAULT, or SCORE on an EMPTY
+          placement, a newer SCORE that changes the course on an ACTIVE
+          placement, or a MASTERY promotion to the next unit or band.
+    relationships:
+      - entity: partnerships.District
+        cardinality: "n:1"
+        role: "district"
+      - entity: partnerships.RosteredClassroom
+        cardinality: "n:1"
+        role: "classroom"
+      - entity: partnerships.RosteredUser
+        cardinality: "n:1"
+        role: "`Student`"
+      - entity: LearningPathTest
+        cardinality: "n:1"
+        role: "test"
+      - entity: TestStrand
+        cardinality: "n:1"
+        role: "strand"
+      - entity: ScoreBand
+        cardinality: "n:1"
+        role: "assignedBand"
+        note: "Present when `status` is ACTIVE."
+      - entity: LearningPathsPlacementAuditLog
+        cardinality: "1:n"
+        ownership: owned
+    invariants:
+      - id: placement-requires-eligible-classroom-and-activated-student
+        statement: >-
+          A `LearningPathsPlacement` is computed, recommended, or upserted only
+          for an activated `Student` (`kaid` present) enrolled in a
+          `partnerships.RosteredClassroom` whose district has KMAP (for MAP
+          tests) or has ASSESSMENT or ASSESSMENTS_PILOTS with at least one
+          enabled ASSESSMENT `LearningPathTest` mapped to the classroom.
+      - id: assessment-placements-omitted-when-classroom-has-no-results
+        statement: >-
+          For an ASSESSMENT `LearningPathTest`, if no activated `Student` in
+          the `partnerships.RosteredClassroom` has any `AssessmentStudentScore`
+          on that test, no `LearningPathsPlacement` records or recommendations
+          are returned for the classroom; for a MAP test, EMPTY placements
+          with GRADE recommendations are returned even when no student has a
+          `MapTestResult`.
+      - id: soft-deleted-map-placement-suppresses-recommendation-until-newer-score
+        statement: >-
+          A soft-deleted MAP `LearningPathsPlacement` (`deletedAt` set)
+          remains EMPTY with no recommendation unless the student has a
+          `MapTestResult` whose `createdAt` is strictly later than `deletedAt`.
+      - id: newer-score-same-course-not-marked-new
+        statement: >-
+          When an ACTIVE `LearningPathsPlacement` receives a test result newer
+          than its `scoreDate` (`createdAt > scoreDate` for MAP, `completedAt >
+          scoreDate` for ASSESSMENT), the recommendation reason is SCORE,
+          and `isNewRecommendation` is true if and only if the new score's
+          `CourseMapping` points to a different course than `courseId`.
+      - id: mastery-above-eighty-percent-recommends-next-unit-or-band
+        statement: >-
+          When an ACTIVE `LearningPathsPlacement` is not overridden by a newer
+          test score and the student's unit mastery `progress` on `unitId`
+          strictly exceeds 80 percent, the placement recommends the next
+          unmastered unit in `courseId` or, if none remains, the first unit of
+          the next higher `ScoreBand`'s course (`recommendationReason =
+          MASTERY`, `isNewRecommendation = true`), unless the student is already
+          at the highest band's last unit.
+      - id: at-most-one-placement-upsert-per-student-and-strand
+        statement: >-
+          An upsert batch may contain at most one `LearningPathsPlacement` per
+          (`Student`, `TestStrand`) pair, and each placement's `unitId` must
+          resolve to the first mastery-enabled unit of its `courseId`.
+      - id: approving-map-placement-soft-deletes-other-map-tests
+        statement: >-
+          Upserting a `LearningPathsPlacement` for a `Student` on one MAP
+          `LearningPathTest` soft-deletes any active `LearningPathsPlacement`
+          records for that `Student` in the same `partnerships.RosteredClassroom`
+          that belong to a different MAP `LearningPathTest`.
+      - id: approved-placements-reconcile-unit-mastery-assignments
+        statement: >-
+          Every ACTIVE `LearningPathsPlacement` in a
+          `partnerships.RosteredClassroom` is reconciled into a
+          placement-subtype unit-mastery assignment in the
+          `AssignmentsService` (at most one active assignment per (`TestStrand`,
+          `unitId`) in the classroom, with due date at the end of the district's
+          school year), and any existing placement assignment in the classroom
+          left with no assigned students is archived.
+      - id: stale-placements-cleaned-up-on-roster-changes
+        statement: >-
+          When a `Student`'s `partnerships.RosteredUser` is hard-deleted, their
+          `LearningPathsPlacement` records are hard-deleted; when the classroom
+          loses Learning Paths eligibility, the `partnerships.RosteredClassroom`
+          is deleted, the `Student` is soft-deleted or unactivated, or the
+          `Student` leaves the classroom, their active `LearningPathsPlacement`
+          records are soft-deleted and their placement assignments are
+          reconciled.
+      - id: placement-changes-are-audited
+        statement: >-
+          Every creation, update, soft deletion, and hard deletion of a
+          `LearningPathsPlacement` through placement upsert or stale-placement
+          cleanup writes a `LearningPathsPlacementAuditLog` record.
+    actions:
+      - name: upsertLearningPathPlacements
+        actor: Teacher
+        preserves:
+          - placement-requires-eligible-classroom-and-activated-student
+          - at-most-one-placement-upsert-per-student-and-strand
+          - approving-map-placement-soft-deletes-other-map-tests
+          - approved-placements-reconcile-unit-mastery-assignments
+          - placement-changes-are-audited
+        description: >-
+          Approve or change `LearningPathsPlacement` records for students in a classroom, soft-deleting any active placements on other MAP tests for the same students, writing audit logs, and reconciling unit-mastery assignments.
+      - name: autoAssignLearningPathPlacements
+        actor: Scheduler
+        preserves:
+          - placement-requires-eligible-classroom-and-activated-student
+          - at-most-one-placement-upsert-per-student-and-strand
+          - approving-map-placement-soft-deletes-other-map-tests
+          - approved-placements-reconcile-unit-mastery-assignments
+          - placement-changes-are-audited
+        description: >-
+          When a classroom has `autoAssignLearningPathsPlacements = true`, automatically upsert all `LearningPathsPlacement` recommendations where `isNewRecommendation = true` and publish an auto-assigned insight event.
+      - name: cleanupStaleLearningPathPlacements
+        actor: Scheduler
+        preserves:
+          - stale-placements-cleaned-up-on-roster-changes
+          - approved-placements-reconcile-unit-mastery-assignments
+          - placement-changes-are-audited
+        description: >-
+          Hard-delete or soft-delete `LearningPathsPlacement` records whose student or classroom is no longer eligible after a UDI or CDI change event, and reconcile the classroom's placement assignments.
+
+  LearningPathsPlacementAuditLog:
+    definition: >-
+      An immutable audit entry (`LearningPathsPlacementAuditLog` in `districts`
+      Datastore) recording a creation, update, soft deletion, or hard deletion
+      of a `LearningPathsPlacement`, together with the old and new serialized
+      placement states and the actor's KAID.
+    attributes:
+      - name: action
+        type: PlacementAuditAction
+      - name: actorKaid
+        type: string
+      - name: createdAt
+        type: timestamp
+      - name: expiresAt
+        type: timestamp
+        description: "Defaults to two years after `modificationTimestamp` when saved."
+    invariants:
+      - id: placement-audit-log-captures-before-and-after-state
+        statement: >-
+          Every `LearningPathsPlacementAuditLog` records the `action`,
+          the placement's Datastore key, the old value (on update, soft
+          deletion, or hard deletion), and the new value (on creation or
+          update).
+
+  LearningPathsTeacherInsight:
+    definition: >-
+      A classroom-scoped actionable insight (ActionableInsight in `coaches`
+      Datastore with InsightType equal to `learning_paths_recommendations` or
+      `learning_paths_auto_assigned`) shown to every `Teacher` of a
+      `teaching.Classroom` when students have pending Learning Paths
+      recommendations or newly auto-assigned placements.
+    attributes:
+      - name: insightKind
+        type: InsightKind
+      - name: autoAssignedStudentCount
+        type: integer
+        description: "For `learning_paths_auto_assigned` insights, the cumulative count of students auto-assigned across folded events while the insight is active."
+      - name: autoAssignedLastEventAt
+        type: timestamp
+        description: "Timestamp of the most recent `district_learning_paths_auto_assigned_placements` Pub/Sub message folded into this insight."
+      - name: expiresAt
+        type: timestamp
+        description: "Six days after creation for `learning_paths_recommendations`; seven days after creation for `learning_paths_auto_assigned`."
+    relationships:
+      - entity: teaching.Classroom
+        cardinality: "n:1"
+        role: "classroom"
+      - entity: identity.KhanAccount
+        cardinality: "n:n"
+        role: "`Teacher`"
+    invariants:
+      - id: recommendations-insight-only-when-manual-approval-and-pending-recommendations
+        statement: >-
+          A `learning_paths_recommendations` `LearningPathsTeacherInsight` is
+          created and remains valid at read time only while
+          the `teaching.Classroom` has Learning Paths enabled, its
+          `partnerships.RosteredClassroom` has `autoAssignLearningPathsPlacements =
+          false`, and at least one student in the classroom has a
+          `LearningPathsPlacement` with `isNewRecommendation = true`; otherwise
+          the insight is expired immediately.
+      - id: recommendations-insight-deduplicated-to-oldest
+        statement: >-
+          At most one active `learning_paths_recommendations`
+          `LearningPathsTeacherInsight` is kept per `teaching.Classroom`,
+          retaining the oldest active insight and expiring newer duplicates.
+      - id: auto-assigned-insight-folds-distinct-events-into-oldest
+        statement: >-
+          Active `learning_paths_auto_assigned` `LearningPathsTeacherInsight`
+          records for the same `teaching.Classroom` are folded into the oldest
+          active insight by summing `autoAssignedStudentCount` across insights
+          whose `autoAssignedLastEventAt` timestamps differ, updating
+          `autoAssignedLastEventAt` to the latest event timestamp, and expiring
+          the newer records.
+    actions:
+      - name: publishOrUpdateLearningPathsInsight
+        actor: Scheduler
+        preserves:
+          - recommendations-insight-only-when-manual-approval-and-pending-recommendations
+          - recommendations-insight-deduplicated-to-oldest
+          - auto-assigned-insight-folds-distinct-events-into-oldest
+        description: >-
+          Handle `district_learning_paths_recommendations` or `district_learning_paths_auto_assigned_placements` Pub/Sub events in `coaches` by creating and deduplicating or folding `LearningPathsTeacherInsight` records for all teachers of the classroom.
+
+scenarios:
+  - name: Nightly NWEA MAP test ingestion and band resolution
+    description: >-
+      `pull-test-results` ingests NWEA OData test events for an active KMAP
+      district, drops rows that fail validation, upserts `MapTestResult`
+      records, and resolves per-strand score bands and course mappings at read
+      time.
+    actors:
+      - Scheduler
+      - Student
+    steps:
+      - "`Scheduler` runs `pull-test-results` for an active `partnerships.District` that has the KMAP offering, a non-empty NWEA ID, and roster syncing enabled."
+      - "`Scheduler` indexes non-deleted `Student` `partnerships.RosteredUser` records enrolled in at least one `partnerships.RosteredClassroom` by Clever ID and NWEA BID, keeping the smallest UDI ID when two students share an external ID."
+      - "`Scheduler` fetches `test_events_khan` rows from the `NweaOdataFeed`, drops rows that fail validation (logging any instructional-area mismatch), maps recognized `khanGoal` strings onto a MAP `LearningPathTest` and its `TestStrand` IDs, and upserts changed `MapTestResult` entities."
+      - "When placements are queried for the student's `partnerships.RosteredClassroom`, the latest `MapTestResult` within the past 12 months is selected and each `TestStrand` RIT score is matched against the test's `TermGradeBandCutoff` (or `ScoreBand` bounds) and `CourseMapping`."
+    invariants_touched:
+      - supported-learning-path-test-types
+      - strand-belongs-to-single-test
+      - score-band-bounds-ordered
+      - term-grade-band-cutoff-matching
+      - unique-course-per-strand-and-band
+      - map-pull-eligible-districts-only
+      - map-pull-matches-classroom-enrolled-student-deterministically
+      - map-pull-requires-recognized-strand-goals
+      - map-pull-upserts-only-new-changed-or-corrupt-results
+      - latest-map-result-within-twelve-months
+
+  - name: Manual teacher placement approval, mastery promotion, and insight validation
+    description: >-
+      A classroom with manual placement approval receives recommendations from
+      test scores, notifies its teachers via an insight, reconciles approved
+      placements into unit-mastery assignments, and later recommends the next
+      band when a student exceeds 80 percent mastery.
+    actors:
+      - Teacher
+      - Student
+      - Scheduler
+    steps:
+      - "A `Student` in a `partnerships.RosteredClassroom` with `autoAssignLearningPathsPlacements = false` has an empty `LearningPathsPlacement` that computes a score-based recommendation with `isNewRecommendation = true`."
+      - "`Scheduler` handles `district_learning_paths_recommendations` and creates a `learning_paths_recommendations` `LearningPathsTeacherInsight` for every `Teacher` of the `teaching.Classroom`, keeping only the oldest active insight."
+      - "`Teacher` calls `upsertLearningPathPlacements` to approve the `LearningPathsPlacement` on the `TestStrand`, soft-deleting any active placement on another MAP `LearningPathTest`, writing a `LearningPathsPlacementAuditLog`, and reconciling a placement-subtype unit-mastery assignment in the `AssignmentsService`."
+      - "When `Teacher` next loads insights, read-time validation sees no remaining `isNewRecommendation = true` placements and expires the `LearningPathsTeacherInsight`; later, when the `Student` exceeds 80 percent unit mastery on `unitId`, the `LearningPathsPlacement` computes a new mastery recommendation for the next unit or next higher `ScoreBand`."
+    invariants_touched:
+      - placement-requires-eligible-classroom-and-activated-student
+      - newer-score-same-course-not-marked-new
+      - mastery-above-eighty-percent-recommends-next-unit-or-band
+      - at-most-one-placement-upsert-per-student-and-strand
+      - approving-map-placement-soft-deletes-other-map-tests
+      - approved-placements-reconcile-unit-mastery-assignments
+      - placement-changes-are-audited
+      - placement-audit-log-captures-before-and-after-state
+      - recommendations-insight-only-when-manual-approval-and-pending-recommendations
+      - recommendations-insight-deduplicated-to-oldest
+
+  - name: Interim Assessment learning path auto-assignment, reporting sync, and stale cleanup
+    description: >-
+      An enabled ASSESSMENT series computes `AssessmentStudentScore` results
+      (using the default band for unassessed strands), auto-assigns new
+      placements, folds teacher insights, syncs course mappings to
+      `progress-reports`, and cleans up placements when a student leaves the
+      classroom.
+    actors:
+      - Student
+      - Scheduler
+    steps:
+      - "A `Student` completes an assessment in an enabled ASSESSMENT `LearningPathTest` mapped to a `partnerships.RosteredClassroom` with `autoAssignLearningPathsPlacements = true`, producing `AssessmentStudentScore` records across the series' `TestStrand` reporting categories (falling back to the `isDefault` `ScoreBand` on any unassessed strand)."
+      - "`Scheduler` automatically upserts the resulting `isNewRecommendation = true` `LearningPathsPlacement` records, reconciles unit-mastery assignments, and folds the student count into the classroom's oldest active `learning_paths_auto_assigned` `LearningPathsTeacherInsight`."
+      - "`Scheduler` runs `sync-lp-assessments` to replace the series' rows in `progress-reports`'s `map_course_strand` table from the `CourseMapping` definitions, and runs `pull-demographics` to sanitize and upload any `NweaDemographicArchive` files."
+      - "When the `Student` is later removed from the `partnerships.RosteredClassroom`, `Scheduler` runs `cleanupStaleLearningPathPlacements`, soft-deleting the student's active `LearningPathsPlacement` records, writing `LearningPathsPlacementAuditLog` entries, and updating the classroom's placement assignments."
+    invariants_touched:
+      - disabled-assessment-series-excluded
+      - reporting-course-mapping-projection-synced
+      - demographic-csv-header-column-count-enforced
+      - assessment-score-requires-completed-attempt-within-twelve-months
+      - assessment-unassessed-strand-uses-default-band
+      - assessment-grade-level-band-uses-nearest-grade
+      - assessment-placements-omitted-when-classroom-has-no-results
+      - soft-deleted-map-placement-suppresses-recommendation-until-newer-score
+      - stale-placements-cleaned-up-on-roster-changes
+      - auto-assigned-insight-folds-distinct-events-into-oldest

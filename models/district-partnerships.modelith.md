@@ -2,7 +2,7 @@
 
 # District Partnerships
 
-How Khan Academy represents the school systems it partners with, and how their rosters become people and classrooms on the site. It covers the partnership tree (meta districts, districts and schools), memoranda of agreement, rostered users and classrooms, partnership admins, admin co-teacher grants and roster jobs. The model is implemented twice today: by the webapp `districts` service and by the districts-jobs repository (rostering and partnership jobs). Khanmigo provisioning, report configuration, learning-paths placement, MAP test results and LMS sync records are stored by the same code but belong to other contexts, and are left out on purpose.
+How Khan Academy represents the school systems it partners with, and how their rosters become people and classrooms on the site. It covers the partnership tree (meta districts, districts and schools), spreadsheet-based partnership-tree editing and country partner access for international partnerships, memoranda of agreement, rostered users and classrooms, partnership admins, admin co-teacher grants and roster jobs. The model is implemented twice today: by the webapp `districts` service and by the districts-jobs repository (rostering, `khanx` and `khanxadmin`). Khanmigo provisioning, report configuration, learning-paths placement, MAP test results and LMS sync records are stored by the same code but belong to other contexts, and are left out on purpose.
 
 ## Imports
 
@@ -20,6 +20,7 @@ Items defined in these models are referenced below as `scope.Name`.
 - **`Child`** — A node directly below another node in the partnership tree.
 - **`CoTeacher`** — Any teacher of a rostered classroom other than its primary teacher: either another rostered teacher of the class, or an admin co-teaching it through an admin co-teacher grant.
 - **`CombinedRoster`** — The one roster for a district assembled from every roster source it uses, in the code's Khan Academy Rostering Format (KARF). Sources are the RosterSource values; tools such as SimpleSIS only supply raw data to one of those sources and are not sources themselves.
+- **`CountryPartner`** — An external or internal partner granted read-only access to the agreement and classroom grace-period overviews for a specific country through its country partner Google group.
 - **`DedupeChannel`** — The Slack channel where deduplication reports duplicate roster records, with the context support needs to remove them.
 - **`KhanAccountHolder`** — The Khan Academy account a rostered person signs in with, once their roster record is activated.
 - **`KhanStaff`** — Khan Academy employees and volunteers who set up and maintain partnerships, such as the partnerships and roster operations teams.
@@ -44,6 +45,26 @@ The kind of coaching relationship a Khan Academy account can have with a student
 | --- | --- |
 | `TEACHER` | A coach who is not the student's parent, such as a teacher or tutor. |
 | `PARENT` | A coach who is the student's parent. |
+
+### `EduOrganizationSource`
+
+An external public school directory source included in a country's published `CountryEduOrgDataset`.
+
+| Value | Definition |
+| --- | --- |
+| `NCES` | National Center for Education Statistics (United States). |
+| `INEP` | Instituto Nacional de Estudos e Pesquisas Educacionais Anísio Teixeira (Brazil). |
+| `UDISE` | Unified District Information System for Education (India). |
+| `OTHER` | Any other national or regional school catalog source. |
+
+### `KhanxRole`
+
+The role a `KhanxRoleGrant` gives a person in the international partnerships tool.
+
+| Value | Definition |
+| --- | --- |
+| `admin` | Full international partnerships administrator across all supported countries, able to view, reset, validate and promote partnership spreadsheets, impersonate country partners and manage country partner groups. |
+| `partner` | Read-only country partner for one country, able to view that country's agreement expiry overview and classroom grace-period overview. |
 
 ### `MoaState`
 
@@ -102,6 +123,26 @@ Where a district-owned record (district, school, rostered user, rostered classro
 | `automated_tests_centralized` | Created by automated tests as if centrally rostered. Counted by the code's IsCentralized check. |
 | `unknown` | The source is not known; the default when none is specified. |
 
+### `SpreadsheetPromotionFailureReason`
+
+Which step failed when a `PartnershipSpreadsheet` promotion ends in failed status.
+
+| Value | Definition |
+| --- | --- |
+| `apply` | Applying `MetaDistrict`, `District` and `School` state transitions to Datastore, AlloyDB, AI Guide or Pub/Sub failed. |
+| `cedar_events` | Sending district ancestor events to webapp failed. |
+| `meta_districts` | Rebuilding the transitive meta-district to district table in AlloyDB failed. |
+
+### `SpreadsheetPromotionStatus`
+
+The lifecycle state of the most recent attempt to promote a validated `PartnershipSpreadsheet` into the live `Partnership` tree.
+
+| Value | Definition |
+| --- | --- |
+| `pending` | A promotion has started and holds the transactional promotion lock on the `PartnershipSpreadsheet`. |
+| `success` | The tree changes, ancestor events and meta-district reporting table rebuild all completed, and the promotion time was recorded. |
+| `failed` | Promotion failed during tree application, ancestor event publication or the meta-district reporting table rebuild. |
+
 ## Entities
 
 ### `AdminCoTeacherGrant`
@@ -124,6 +165,29 @@ Temporary teacher access to one `RosteredClassroom`, given to an admin who does 
 - **co-teacher-is-admin-in-district** — The `AdminCoTeacher` of an `AdminCoTeacherGrant` is a school or district admin in the same `District` as the `RosteredClassroom`.
 - **co-teacher-not-a-teacher** — The `AdminCoTeacher` of an `AdminCoTeacherGrant` is not one of the `RosteredClassroom`'s teachers.
 - **co-teacher-grant-self-service** — An `Admin` can only grant an `AdminCoTeacherGrant` to themselves, and only for a `RosteredClassroom` in a `School` they administer.
+
+### `CountryEduOrgDataset`
+
+The live published version of the public school directory for one country, synchronized from the school-picker dataset publication stream by `khanxadmin` so that `PartnershipSpreadsheet` validation checks teacher-directed schools against the same school catalog teachers pick from on the site. The code calls it EduOrgDatasetDistrictInfo.
+
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `countryCode` | string | ISO 3166-1 alpha-2 country code that uniquely keys the country's live dataset record. |
+| `versionId` | string | UUID of the published school-picker dataset version. |
+| `publishedAt` | timestamp | When the dataset version was published. |
+| `expiresAt` | timestamp | Optional expiration time for the dataset record. |
+| `externalSources` | EduOrganizationSource | External school directory sources included in this published version. |
+
+**Actions**
+
+- `recordEduOrgDatasetPublication` — actor `Scheduler`; preserves edu-org-dataset-requires-verified-publication, edu-org-dataset-one-live-version-per-country — Verify the HMAC signature on a published school dataset event in `khanxadmin` and upsert the country's `CountryEduOrgDataset`.
+
+**Invariants**
+
+- **edu-org-dataset-requires-verified-publication** — A `CountryEduOrgDataset` is updated only from a dataset publication message whose cryptographic signature and payload are valid; unsigned, forged or malformed messages are acknowledged and dropped without modifying the country's live dataset version.
+- **edu-org-dataset-one-live-version-per-country** — Each country has at most one canonical `CountryEduOrgDataset` keyed by its country code, and publishing a new version replaces the country's live `versionId` and `externalSources` in place.
 
 ### `District`
 
@@ -160,6 +224,29 @@ A school district or equivalent body that Khan Academy rosters as one unit, with
 - **new-district-gets-kad-offering** — A `District` created with the KMAP or KHAN_CLASSROOM offering also gets the KHAN_FOR_DISTRICTS offering.
 - **restricted-coaches-removed-nightly** — When a `District` restricts a coach type, each roster sync removes every coaching relationship of that type between a `Student` of the `District` and a coach whose `identity.KhanAccount` is not linked to an activated `RosteredUser` in the `District` with a primary role other than student. Coaching between two of the district's students is removed too.
 - **nightly-sync-only-when-enabled** — A `District` is rostered nightly only while its roster syncing is turned on.
+
+### `KhanxRoleGrant`
+
+A person's access grant in the international partnerships tool, resolved from Google Cloud Identity group membership: either global `KhanStaff` admin access across all supported countries or `CountryPartner` read-only overview access for a specific country.
+
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `userEmail` | string | Normalized bare email address of the granted user. |
+| `role` | KhanxRole | Whether the grant confers global admin access or per-country partner access. |
+| `countryCode` | string | Supported two-letter country code the grant applies to. |
+
+**Actions**
+
+- `manageCountryPartnerAccess` — actor `KhanStaff`; preserves khanx-admin-requires-staff-domain-and-group, khanx-partner-group-protects-managers — Add or remove a `CountryPartner` member in a country's partner Google group and evict their cached `KhanxRoleGrant`.
+- `viewCountryPartnershipOverviews` — actor `CountryPartner`; preserves khanx-admin-requires-staff-domain-and-group, khanx-impersonation-only-narrows-access — View a country's `MemorandumOfAgreement` expiration overview (ordered by fewest days until effective expiration) and `RosteredClassroom` grace-period overview (ordered by classes expiring within 7 days, then 30 days, then total grace-period classes).
+
+**Invariants**
+
+- **khanx-admin-requires-staff-domain-and-group** — A `KhanxRoleGrant` with role admin is granted only to a user with a Khan Academy staff email address who is a member of the international admin group; an external email address never receives the admin role even if present in that group, and a user with neither admin nor any country partner grant is denied access.
+- **khanx-partner-group-protects-managers** — Adding or removing a `CountryPartner` `KhanxRoleGrant` accepts only a single bare email address, evicts the user's cached grants immediately, and never lists or removes an owner or manager of the country's partner group.
+- **khanx-impersonation-only-narrows-access** — When `KhanStaff` with an admin `KhanxRoleGrant` impersonate a `CountryPartner`, their effective grants are narrowed to the partner role in the intersection of their allowed countries and the requested countries, and can never expand their countries or permissions.
 
 ### `MemorandumOfAgreement`
 
@@ -214,6 +301,7 @@ One school system Khan Academy has an agreement with, seen as a whole: the tree 
 
 - `MetaDistrict` — 1:n — `Member`
 - `District` — 1:1..n — `Member` — A partnership always contains at least one district; a standalone district is its own partnership.
+- `PartnershipSpreadsheet` — 1:0..1 — owned — Present once an international partnerships administrator generates a spreadsheet for the partnership.
 
 **Actions**
 
@@ -250,6 +338,44 @@ A person with admin rights over several districts or meta districts in one `Part
 
 - **partnership-admin-same-height** — Every node a `PartnershipAdmin` administers is at the same height: all `District` nodes (height 1), or all `MetaDistrict` nodes of one height.
 - **partnership-admin-within-partnership** — Every node a `PartnershipAdmin` administers belongs to the `PartnershipAdmin`'s own `Partnership`.
+
+### `PartnershipSpreadsheet`
+
+A versioned Google Sheet and its tracking record through which `KhanStaff` view, edit, validate and promote the hierarchy of `MetaDistrict`, `District` and teacher-directed `School` nodes of a `Partnership`. Each reset archives the previous sheet by renaming it with its deletion timestamp, increments the version counter and populates a fresh sheet from the live `Partnership` tree. The code calls the Datastore record PartnershipSpreadsheet.
+
+**Relationships**
+
+- `CountryEduOrgDataset` — n:0..1 — The published country school catalog against which non-test teacher-directed school IDs are checked during validation.
+
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `spreadsheetId` | string | The Google Sheets document ID inside the partnership's shared-drive folder. |
+| `spreadsheetCount` | integer | Monotonically increasing version counter of spreadsheets generated for the partnership. |
+| `validatedChecksum` | string | SHA-256 digest of the sheet rows recorded when the spreadsheet last passed validation; empty when unvalidated or after validation fails. |
+| `validatedAt` | timestamp | When the spreadsheet last passed validation; unset when unvalidated or after validation fails. |
+| `validatedBy` | string | Email of the administrator who ran the last successful validation. |
+| `promotedAt` | timestamp | When the spreadsheet was last promoted into the live partnership tree. |
+| `promotedBy` | string | Email of the administrator or CLI actor who triggered the promotion. |
+| `promotionStatus` | SpreadsheetPromotionStatus | Status of the most recent promotion attempt. |
+| `promotionFailureReason` | SpreadsheetPromotionFailureReason | Step that failed when the most recent promotion ended in failed status. |
+
+**Actions**
+
+- `viewOrGeneratePartnershipSpreadsheet` — actor `KhanStaff`; preserves partnership-single-root — Return the existing `PartnershipSpreadsheet` for a `Partnership`, or generate its first Google Sheet from the current `Partnership` tree inside the shared-drive folder.
+- `resetPartnershipSpreadsheet` — actor `KhanStaff`; preserves spreadsheet-promotion-requires-matching-validated-checksum — Rename the current Google Sheet as deleted, increment the version counter, generate a fresh sheet from the live `Partnership` tree, and clear the validation checksum and timestamp.
+- `validatePartnershipSpreadsheet` — actor `KhanStaff`; preserves spreadsheet-row-either-clever-or-school, spreadsheet-existing-level-ids-must-match-partnership, spreadsheet-validation-records-checksum — Validate the headers, level IDs, school or Clever rows and language codes of a `PartnershipSpreadsheet`, annotate the sheet cells, record or clear the validation checksum, and return the tree diff preview.
+- `promotePartnershipSpreadsheet` — actor `KhanStaff`; preserves spreadsheet-promotion-requires-matching-validated-checksum, spreadsheet-promotion-preserves-centralized-schools, spreadsheet-promotion-cascades-tree-changes, school-same-district, district-deletion-cascades, changes-are-audited — Lock a validated `PartnershipSpreadsheet` as pending, apply its `MetaDistrict`, `District` and `School` additions, moves and removals to the live `Partnership` and reporting tables, emit ancestor events, and mark promotion succeeded or failed.
+
+**Invariants**
+
+- **spreadsheet-row-either-clever-or-school** — Every data row of a `PartnershipSpreadsheet` either names a Clever `District` (with a unique Clever ID and empty school ID and school name) or names a teacher-directed `School` (with a unique school ID and non-empty school name, and an empty Clever ID), and carries a supported language code; all rows in a promoted sheet share one language code and each school or Clever ID has a single ancestor path to the root.
+- **spreadsheet-existing-level-ids-must-match-partnership** — Every active hierarchy level on a `PartnershipSpreadsheet` row has a non-empty level name, any non-empty level ID already belongs to a `MetaDistrict` or `District` in the `Partnership` with the same level name across every row that cites that ID, and new `MetaDistrict` or `District` nodes leave their level ID blank so a new ID is assigned on promotion.
+- **spreadsheet-validation-records-checksum** — Validating a `PartnershipSpreadsheet` highlights warnings in yellow and errors in red on the sheet; if any error or fatal issue is found the validation checksum and timestamp are cleared, whereas if only warnings or no issues are found the current row checksum, timestamp and validator email are saved alongside a diff preview and any schools missing from the country's `CountryEduOrgDataset` or conflicting with another active `School`.
+- **spreadsheet-promotion-requires-matching-validated-checksum** — A `PartnershipSpreadsheet` can be promoted only when it has a recorded validation checksum and timestamp, its current row checksum still equals that validated checksum, no other promotion is currently pending on it, and it has not already been promoted since that validation.
+- **spreadsheet-promotion-preserves-centralized-schools** — Promoting a `PartnershipSpreadsheet` never creates, modifies, moves or deletes any `School` whose own roster source or parent `District`'s roster source is centralized.
+- **spreadsheet-promotion-cascades-tree-changes** — Promoting a `PartnershipSpreadsheet` applies the diff to the live `Partnership`: newly added `School` records are appended to the administered schools of every global district admin `RosteredUser` in their `District`; a moved or soft-deleted `School` is removed from every school admin `RosteredUser` (clearing admin and moderator flags and soft-deleting any non-teacher `RosteredUser` left with no schools) and its active `RosteredClassroom` records are soft-deleted; a removed `District` has its active Khanmigo users disabled, is soft-deleted and downgraded with its `RosteredUser` and `RosteredClassroom` records deleted and its ID removed from every `PartnershipAdmin`; a removed `MetaDistrict` is hard-deleted along with any `PartnershipAdmin` scoped to it; and district ancestor events and the transitive `MetaDistrict` to `District` reporting table are updated.
 
 ### `RosterJob`
 
@@ -386,13 +512,16 @@ A school within one `District`, identified by the ID its roster source gives it 
 ```mermaid
 erDiagram
     AdminCoTeacherGrant {}
+    CountryEduOrgDataset {}
     District {}
+    KhanxRoleGrant {}
     MemorandumOfAgreement {}
     MetaDistrict {
         MetaDistrict self "1:n — Child"
     }
     Partnership {}
     PartnershipAdmin {}
+    PartnershipSpreadsheet {}
     RosterJob {}
     RosteredClassroom {}
     RosteredUser {}
@@ -409,10 +538,12 @@ erDiagram
     MetaDistrict ||--o| MemorandumOfAgreement : ""
     Partnership ||..o{ MetaDistrict : "Member"
     Partnership ||..|{ District : "Member"
+    Partnership ||--o| PartnershipSpreadsheet : ""
     PartnershipAdmin }o..|| Partnership : ""
     PartnershipAdmin }o..o{ MetaDistrict : "Admin"
     PartnershipAdmin }o..o{ District : "Admin"
     PartnershipAdmin }o..o| identity.KhanAccount : "KhanAccountHolder"
+    PartnershipSpreadsheet }o..o| CountryEduOrgDataset : ""
     RosteredClassroom }o..o| RosteredUser : "PrimaryTeacher"
     RosteredClassroom }o..o{ RosteredUser : "Teacher"
     RosteredClassroom }o..o{ RosteredUser : "Student"
@@ -656,6 +787,40 @@ Test data is kept apart, and a downgraded district takes its roster with it.
 **Invariants touched**
 
 - **partnership-test-flag-inherited** — If a `Partnership`'s root is marked as test data, every node in the `Partnership` is test data too.
+- **district-deletion-cascades** — When a `District` is deleted or downgraded, its `School`, `RosteredUser`, `RosteredClassroom`, `RosterJob` and `MemorandumOfAgreement` records are treated as deleted with it.
+- **changes-are-audited** — Every change to a `MetaDistrict`, `District`, `School`, `RosteredUser`, `PartnershipAdmin` or `RosteredClassroom` is recorded in an audit log atomically with the change itself.
+
+### Editing and promoting an international partnership tree via spreadsheet
+
+An international partnerships administrator validates and promotes spreadsheet edits to a country partnership tree while managing country partner overview access.
+
+**Actors:** KhanStaff, CountryPartner, Scheduler
+
+**Steps**
+
+1. `Scheduler` in `khanxadmin` verifies the cryptographic signature on a school-picker dataset publication event and updates the country's `CountryEduOrgDataset` with the new version ID; an unsigned event is acknowledged and dropped.
+2. `KhanStaff` holding an admin `KhanxRoleGrant` (requiring both a Khan Academy staff email and membership in the international admin group) add a `CountryPartner` bare email to the country's partner group; group owners and managers are protected from removal.
+3. The `CountryPartner` views the country's `MemorandumOfAgreement` expiration overview and `RosteredClassroom` grace-period overview; `KhanStaff` impersonating that `CountryPartner` have their effective permissions narrowed to partner read access in that country.
+4. `KhanStaff` generate or reset the `PartnershipSpreadsheet` for a multi-level `Partnership`, archiving the previous sheet with its deletion timestamp and clearing the validation checksum.
+5. They edit the sheet to add a new teacher-directed `School`, move an existing `School` to another `District`, and remove a `District` and a `MetaDistrict`; every row specifies either a unique Clever ID or a unique school ID and name with one shared language code, and new nodes leave their level ID blank.
+6. Validation checks level IDs against the `Partnership` and school IDs against the country's `CountryEduOrgDataset`, highlights any duplicate school-name warnings in yellow without blocking, and records the SHA-256 `validatedChecksum` and timestamp on the `PartnershipSpreadsheet`.
+7. `KhanStaff` promote the `PartnershipSpreadsheet`; because its live checksum still matches `validatedChecksum` and no other promotion is pending, promotion locks the record as pending and applies the tree transitions while leaving any centrally rostered `School` untouched.
+8. The new `School` is added to every global district admin `RosteredUser` in its `District`; the moved `School` has its old `RosteredClassroom` records soft-deleted and is removed from its old school admins; the removed `District` has its Khanmigo users disabled and is soft-deleted with its `RosteredUser` and `RosteredClassroom` records; the removed `MetaDistrict` and its scoped `PartnershipAdmin` records are hard-deleted; and ancestor events and the `MetaDistrict` reporting table are updated before promotion is marked succeeded.
+
+**Invariants touched**
+
+- **edu-org-dataset-requires-verified-publication** — A `CountryEduOrgDataset` is updated only from a dataset publication message whose cryptographic signature and payload are valid; unsigned, forged or malformed messages are acknowledged and dropped without modifying the country's live dataset version.
+- **edu-org-dataset-one-live-version-per-country** — Each country has at most one canonical `CountryEduOrgDataset` keyed by its country code, and publishing a new version replaces the country's live `versionId` and `externalSources` in place.
+- **khanx-admin-requires-staff-domain-and-group** — A `KhanxRoleGrant` with role admin is granted only to a user with a Khan Academy staff email address who is a member of the international admin group; an external email address never receives the admin role even if present in that group, and a user with neither admin nor any country partner grant is denied access.
+- **khanx-partner-group-protects-managers** — Adding or removing a `CountryPartner` `KhanxRoleGrant` accepts only a single bare email address, evicts the user's cached grants immediately, and never lists or removes an owner or manager of the country's partner group.
+- **khanx-impersonation-only-narrows-access** — When `KhanStaff` with an admin `KhanxRoleGrant` impersonate a `CountryPartner`, their effective grants are narrowed to the partner role in the intersection of their allowed countries and the requested countries, and can never expand their countries or permissions.
+- **spreadsheet-row-either-clever-or-school** — Every data row of a `PartnershipSpreadsheet` either names a Clever `District` (with a unique Clever ID and empty school ID and school name) or names a teacher-directed `School` (with a unique school ID and non-empty school name, and an empty Clever ID), and carries a supported language code; all rows in a promoted sheet share one language code and each school or Clever ID has a single ancestor path to the root.
+- **spreadsheet-existing-level-ids-must-match-partnership** — Every active hierarchy level on a `PartnershipSpreadsheet` row has a non-empty level name, any non-empty level ID already belongs to a `MetaDistrict` or `District` in the `Partnership` with the same level name across every row that cites that ID, and new `MetaDistrict` or `District` nodes leave their level ID blank so a new ID is assigned on promotion.
+- **spreadsheet-validation-records-checksum** — Validating a `PartnershipSpreadsheet` highlights warnings in yellow and errors in red on the sheet; if any error or fatal issue is found the validation checksum and timestamp are cleared, whereas if only warnings or no issues are found the current row checksum, timestamp and validator email are saved alongside a diff preview and any schools missing from the country's `CountryEduOrgDataset` or conflicting with another active `School`.
+- **spreadsheet-promotion-requires-matching-validated-checksum** — A `PartnershipSpreadsheet` can be promoted only when it has a recorded validation checksum and timestamp, its current row checksum still equals that validated checksum, no other promotion is currently pending on it, and it has not already been promoted since that validation.
+- **spreadsheet-promotion-preserves-centralized-schools** — Promoting a `PartnershipSpreadsheet` never creates, modifies, moves or deletes any `School` whose own roster source or parent `District`'s roster source is centralized.
+- **spreadsheet-promotion-cascades-tree-changes** — Promoting a `PartnershipSpreadsheet` applies the diff to the live `Partnership`: newly added `School` records are appended to the administered schools of every global district admin `RosteredUser` in their `District`; a moved or soft-deleted `School` is removed from every school admin `RosteredUser` (clearing admin and moderator flags and soft-deleting any non-teacher `RosteredUser` left with no schools) and its active `RosteredClassroom` records are soft-deleted; a removed `District` has its active Khanmigo users disabled, is soft-deleted and downgraded with its `RosteredUser` and `RosteredClassroom` records deleted and its ID removed from every `PartnershipAdmin`; a removed `MetaDistrict` is hard-deleted along with any `PartnershipAdmin` scoped to it; and district ancestor events and the transitive `MetaDistrict` to `District` reporting table are updated.
+- **school-same-district** — Every `RosteredClassroom` in a `School`, and every `RosteredUser` who belongs to or administers it, is in the same `District` as the `School`.
 - **district-deletion-cascades** — When a `District` is deleted or downgraded, its `School`, `RosteredUser`, `RosteredClassroom`, `RosterJob` and `MemorandumOfAgreement` records are treated as deleted with it.
 - **changes-are-audited** — Every change to a `MetaDistrict`, `District`, `School`, `RosteredUser`, `PartnershipAdmin` or `RosteredClassroom` is recorded in an audit log atomically with the change itself.
 

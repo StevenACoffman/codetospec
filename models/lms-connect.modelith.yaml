@@ -1,0 +1,879 @@
+# yaml-language-server: $schema=https://modelith.sh/schema/domain-model/v1.json
+kind: DomainModel
+version: v1
+title: LMS Connect and Classroom Assignments
+description: >-
+  How teachers assign Khan Academy learning activities and mastery goals to
+  students in a classroom, how students progress through and complete assigned
+  work, and how assignments and student submissions in district classrooms are
+  synced to external learning management systems (Canvas, Schoology, and Google
+  Classroom) through Clever LMS Connect and Ednition LMS Link, or shared by
+  grassroots teachers through Google Classroom's web share dialog. The model is
+  split across the webapp `assignments` service (with product-owned assignable
+  entities in `assign-content`, `gap-finder`, `humanities`, and `ai-guide`) and
+  the districts-jobs `lms-connect` module, while the LMS sync Datastore kinds
+  (AssignmentDistrictInfo and SubmissionDistrictInfo and their audit logs) are
+  registered in webapp's `districts` service and declared in `pkg/models`
+  (districts-jobs finding 3, webapp finding 9). Accounts come from Identity and
+  accounts, classrooms from Teaching relationships, and district roster and LMS
+  configuration records from District partnerships.
+
+imports:
+  - scope: identity
+    path: ./identity-and-accounts.modelith.yaml
+  - scope: teaching
+    path: ./teaching-relationships.modelith.yaml
+  - scope: partnerships
+    path: ./district-partnerships.modelith.yaml
+
+glossary:
+  Student: "A learner with an `identity.KhanAccount` enrolled in a `teaching.Classroom` (and, in a district class, linked to an activated `partnerships.RosteredUser`)."
+  Teacher: "A teacher or co-teacher of a `teaching.Classroom`, or a district or school administrator with assignment rights over a `partnerships.RosteredClassroom`."
+  Scheduler: "The automated jobs, Cloud Tasks workers, and Pub/Sub subscribers in webapp `assignments` and districts-jobs `lms-connect` that post scheduled assignments, reconcile classroom roster changes, and sync assignments and submissions to external LMSs."
+  AssignableService: "A feature service (`content`, `assign-content`, `gap-finder`, `humanities`, or `ai-guide`) that owns the underlying learning entity referenced by a `PlatformAssignment`'s `assignableEntityId` and publishes lifecycle events when that entity is deleted."
+  LmsProvider: "The external integration bridge and learning management system for a district: either Clever LMS Connect (`clever`) or Ednition LMS Link (`ednition`) fronting Canvas, Schoology, or Google Classroom."
+  GoogleShareWidget: "Google Classroom's web share endpoint (`classroom.google.com/share`), opened from the Khan Academy content library with a `/gclassroom`-prefixed URL so a teacher can post a coursework link directly in Google Classroom without backend LMS Connect sync."
+
+enums:
+  AssignmentType:
+    description: >-
+      The high-level category of a `PlatformAssignment` (AssignmentType in
+      webapp `assignments`), determining which `AssignableService` owns the
+      assignable entity and how completion and grading behave.
+    values:
+      - name: CONTENT
+        definition: "A single piece of Khan Academy content (article, video, exercise, quiz, unit test, course challenge, project, talkthrough, interactive, or AI guide activity), stored in `assignments` with a `content_assignments` extension row."
+      - name: UNIT
+        definition: "A unit mastery goal on a Khan Academy course unit, stored in `assignments` with a `mastery_assignments` extension row."
+      - name: CONTENT_SEQUENCE
+        definition: "An ordered sequence of content items (custom sequence, gap filler, or pacing guide) owned by `assign-content`."
+      - name: GAP_FINDER
+        definition: "A diagnostic adaptive assessment assignment owned by `gap-finder`."
+      - name: WRITING_COACH
+        definition: "An essay writing assignment whose prompt and configuration are owned by `humanities` (WritingCoachPlatformAssignment) or legacy `ai-guide`."
+      - name: CUSTOM_QUIZ
+        definition: "A teacher-assembled custom quiz or custom practice assignment owned by `assign-content`."
+
+  AssignmentSubType:
+    description: >-
+      The specific kind of assignable item within an AssignmentType
+      (AssignmentSubType in webapp `assignments` and `lms-connect`).
+    values:
+      - name: ARTICLE
+        definition: "A readable article under CONTENT; graded at 100 points upon completion with no best-score fraction."
+      - name: VIDEO
+        definition: "An instructional video under CONTENT; graded at 100 points upon completion with no best-score fraction."
+      - name: EXERCISE
+        definition: "A practice exercise under CONTENT; scored from `numCorrect / numAttempted` and configured with an item-picker strategy."
+      - name: QUIZ
+        definition: "A unit quiz under CONTENT; scored from `numCorrect / numAttempted`."
+      - name: UNIT_TEST
+        definition: "A unit test under CONTENT; scored from `numCorrect / numAttempted`."
+      - name: COURSE_CHALLENGE
+        definition: "A course-wide mastery challenge under CONTENT; scored from `numCorrect / numAttempted`."
+      - name: CHALLENGE
+        definition: "A topic challenge under CONTENT."
+      - name: INTERACTIVE
+        definition: "An interactive learning applet under CONTENT."
+      - name: PROJECT
+        definition: "A computing project under CONTENT."
+      - name: TALKTHROUGH
+        definition: "A computing code talkthrough under CONTENT."
+      - name: AI_GUIDE_ACTIVITY
+        definition: "A Khanmigo activity or chatless ELA activity under CONTENT; records activity submissions and is graded at 100 points upon completion."
+      - name: WRITING_COACH
+        definition: "A Writing Coach essay assignment under CONTENT or WRITING_COACH; requires a linked essay session and is graded at 100 points upon completion."
+      - name: UNIT_MASTERY
+        definition: "A teacher-created unit mastery goal under UNIT; graded at 100 points upon completion."
+      - name: PLACEMENT
+        definition: "A unit mastery goal under UNIT created or updated from an approved Learning Paths placement; graded at 100 points upon completion."
+      - name: CUSTOM_SEQUENCE
+        definition: "A teacher-curated sequence of content items under CONTENT_SEQUENCE."
+      - name: GAP_FILLER
+        definition: "A remediation content sequence generated from diagnostic gaps under CONTENT_SEQUENCE."
+      - name: PACING_GUIDE
+        definition: "A pacing-guide content sequence under CONTENT_SEQUENCE."
+      - name: GAP_FINDER
+        definition: "A diagnostic gap-finder assessment under GAP_FINDER."
+      - name: CUSTOM_QUIZ
+        definition: "A custom quiz under CUSTOM_QUIZ; scored from `numCorrect / numAttempted`."
+      - name: CUSTOM_PRACTICE
+        definition: "A custom practice set under CUSTOM_QUIZ; scored from `numCorrect / numAttempted`."
+
+  AssignmentLifecycleState:
+    description: >-
+      The publication and scheduling state of a `PlatformAssignment`, computed
+      from `isDraft`, `startDate`, and the current time (AssignmentStatus in
+      webapp `assignments`, mapped to `draft` and `open` in LMS Connect events).
+    values:
+      - name: DRAFT
+        definition: "Held in draft (`isDraft = true`); not visible to students and mapped to `draft` in LMS Connect."
+      - name: SCHEDULED
+        definition: "Published (`isDraft = false`) with a future `startDate` (`startDate > now`); hidden from students on Khan Academy until posted by `Scheduler`, and mapped to `draft` in LMS Connect so the external LMS holds it unpublished until `startDate` arrives."
+      - name: ASSIGNED
+        definition: "Active and visible to students (`isDraft = false` and `startDate <= now`); mapped to `open` in LMS Connect."
+
+  AssigneeMode:
+    description: >-
+      Whether a `PlatformAssignment` is assigned to the whole classroom (and
+      auto-assigned to newly enrolled students) or to selected individual
+      students (AssignmentAssigneeMode in `pub_sub`).
+    values:
+      - name: all
+        definition: "Assigned to every student in the classroom (`shouldAutoAssignToNewStudents = true`); new students joining the classroom are automatically assigned."
+      - name: individual
+        definition: "Assigned only to selected students (`shouldAutoAssignToNewStudents = false`); new students joining the classroom are not automatically assigned."
+
+  ItemPickerStrategy:
+    description: >-
+      How practice items are chosen for students on an EXERCISE
+      `PlatformAssignment` (ExerciseItemPickerStrategy in `assignments`).
+    values:
+      - name: RANDOM
+        definition: "Each student receives randomly selected items from the exercise bank."
+      - name: SAME
+        definition: "Every student assigned to the exercise receives the same sequence of items."
+
+  LmsSyncMode:
+    description: >-
+      A district's default classroom LMS sync policy on `partnerships.District`
+      (LMSSyncType in `districts` and `pkg/models`), combined with per-class
+      overrides on `partnerships.RosteredClassroom` (`lms_sync`).
+    values:
+      - name: "off"
+        definition: "LMS Connect is disabled for the district; no classroom in the district syncs assignments or submissions."
+      - name: default_on
+        definition: "Classrooms in the district sync to the LMS by default unless a teacher explicitly opts a classroom out (`lms_sync = false`)."
+      - name: default_off
+        definition: "Classrooms in the district do not sync to the LMS unless a teacher explicitly opts a classroom in (`lms_sync = true`)."
+
+  LmsProviderBridge:
+    description: >-
+      Which external LMS integration bridge a district uses (LMSProvider in
+      `lms-connect`), selected from the district's SSO / rostering provider.
+    values:
+      - name: clever
+        definition: "Clever LMS Connect (powered by Edlink), used when the `partnerships.District` authenticates through Clever SSO."
+      - name: ednition
+        definition: "Ednition LMS Link, used when the `partnerships.District` authenticates through ClassLink SSO."
+
+  LmsTargetType:
+    description: >-
+      The external learning management system connected behind an
+      `LmsProvider` bridge (DistrictLmsType in `lms-connect`).
+    values:
+      - name: canvas
+        definition: "Instructure Canvas."
+      - name: schoology
+        definition: "PowerSchool Schoology."
+      - name: google_classroom
+        definition: "Google Classroom."
+
+  LmsSubmissionState:
+    description: >-
+      The state of a student's submission in the external LMS (SubmissionState
+      in Clever LMS Connect and Ednition LMS Link).
+    values:
+      - name: assigned
+        definition: "Assigned to the student in the LMS (`open`), with no completed submission yet."
+      - name: submitted
+        definition: "Submitted by the student (`submitted`), carrying `gradePoints` out of 100 and a completion timestamp."
+      - name: unsubmitted
+        definition: "Unsubmitted in the LMS."
+      - name: reclaimed
+        definition: "Reclaimed or returned in the LMS."
+
+  LmsSyncAuditAction:
+    description: >-
+      The lifecycle operation recorded in an LMS sync audit log entry
+      (AssignmentDistrictInfoAuditLogAction and
+      SubmissionDistrictInfoAuditLogAction in `pkg/models`).
+    values:
+      - name: CREATION
+        definition: "A new `SyncedLmsAssignment` or `SyncedLmsSubmission` entity was created in Datastore."
+      - name: UPDATE
+        definition: "An existing `SyncedLmsAssignment` or `SyncedLmsSubmission` entity was updated in Datastore."
+      - name: DELETION
+        definition: "A `SyncedLmsAssignment` or `SyncedLmsSubmission` entity was deleted from Datastore."
+
+entities:
+  PlatformAssignment:
+    definition: >-
+      An assignment created by a `Teacher` (or reconciled from a Learning Paths
+      placement) for a `teaching.Classroom` in the webapp `assignments` service.
+      Stored in the `assignments` AlloyDB table (BaseAssignment), with
+      type-specific extension rows in `content_assignments` (ContentAssignment)
+      and `mastery_assignments` (MasteryAssignment), while product-specific
+      assignable entities for CONTENT_SEQUENCE, GAP_FINDER, WRITING_COACH, and
+      CUSTOM_QUIZ live in their owning `AssignableService` and are linked by
+      `assignableEntityId`. It governs scheduling (`startDate`, `dueDate`),
+      publication state (`lifecycleState`), classroom pinning, class-wide
+      auto-assignment (`shouldAutoAssignToNewStudents`), and soft archival
+      (`isArchived`).
+    attributes:
+      - name: id
+        type: integer
+        description: "The AlloyDB `assignments.id` primary key (formatted as a base-10 string in GraphQL and Pub/Sub events)."
+      - name: classroomDescriptor
+        type: string
+        description: "The opaque descriptor identifying the `teaching.Classroom` that owns the assignment."
+      - name: assignmentType
+        type: AssignmentType
+      - name: assignmentSubType
+        type: AssignmentSubType
+      - name: assignableEntityId
+        type: string
+        description: "Identifier of the assigned item in its `AssignableService` (`id|kind` content descriptor for CONTENT, `courseId|unitId` for UNIT, or the UUID/key of the sequence, quiz, assessment, or writing-coach configuration)."
+      - name: isDraft
+        type: boolean
+      - name: lifecycleState
+        type: AssignmentLifecycleState
+        derived: true
+        derivation: >-
+          DRAFT when `isDraft` is true; SCHEDULED when `isDraft` is false and
+          `startDate` is after the current time; ASSIGNED when `isDraft` is
+          false and `startDate` is at or before the current time.
+      - name: startDate
+        type: timestamp
+        description: "When the assignment becomes visible to students; defaults to creation time if omitted."
+      - name: dueDate
+        type: timestamp
+        description: "When the assignment is due."
+      - name: assignedDate
+        type: timestamp
+        description: "When the assignment first transitioned to ASSIGNED and was posted to students."
+      - name: isPostedToStudents
+        type: boolean
+        description: "True once the assignment has been posted to students (immediately on creation if ASSIGNED, or by `Scheduler` when a SCHEDULED assignment's `startDate` arrives)."
+      - name: shouldAutoAssignToNewStudents
+        type: boolean
+        description: "True when the assignment targets the entire classroom (`assigneeMode = all`) and should be automatically assigned to students who later join the classroom."
+      - name: assigneeMode
+        type: AssigneeMode
+        derived: true
+        derivation: "`all` when `shouldAutoAssignToNewStudents` is true; `individual` otherwise."
+      - name: isPinned
+        type: boolean
+        description: "Whether the assignment is pinned to the top of the classroom's assignment list."
+      - name: isArchived
+        type: boolean
+        description: "Whether the assignment has been soft-deleted (`archivedDate` non-null)."
+      - name: archivedDate
+        type: timestamp
+      - name: itemPickerStrategy
+        type: ItemPickerStrategy
+        description: "For EXERCISE assignments under CONTENT, whether students receive the SAME items or RANDOM items."
+    actions:
+      - name: createAssignment
+        actor: Teacher
+        preserves:
+          - assignment-date-window
+          - auto-assign-requires-full-classroom
+          - non-kad-posted-assignment-requires-assignees
+          - assignees-belong-to-classroom
+      - name: updateAssignment
+        actor: Teacher
+        preserves:
+          - assignment-date-window
+          - posted-assignment-cannot-revert-to-draft
+          - started-non-unit-start-date-locked
+          - auto-assign-requires-full-classroom
+          - assignees-belong-to-classroom
+      - name: postScheduledAssignment
+        actor: Scheduler
+        preserves:
+          - scheduled-posting-sets-assigned-date
+      - name: pinAssignment
+        actor: Teacher
+        preserves:
+          - pinning-atomic-active-and-capped
+      - name: archiveAssignment
+        actor: Teacher
+        preserves:
+          - archive-soft-deletes-and-emits-delete
+      - name: archiveByDeletedEntity
+        actor: AssignableService
+        preserves:
+          - deleted-assignable-entity-archives-assignments
+      - name: autoAssignNewClassroomStudents
+        actor: Scheduler
+        preserves:
+          - classroom-join-auto-assigns-active-assignments
+      - name: deleteClassroomAssignments
+        actor: Scheduler
+        preserves:
+          - classroom-deletion-hard-deletes-assignments
+    relationships:
+      - entity: teaching.Classroom
+        cardinality: "n:1"
+        note: "The classroom for which the assignment was created (`classroomDescriptor`)."
+      - entity: StudentAssignmentWork
+        cardinality: "1:n"
+        ownership: owned
+        note: "Per-student assignment roster and completion records in `assignment_students`."
+      - entity: SyncedLmsAssignment
+        cardinality: "1:1"
+        note: "The external LMS mirror record (`assignment_district_info`), when the assignment belongs to an LMS-synced district classroom."
+    invariants:
+      - id: assignment-date-window
+        statement: >-
+          When a `PlatformAssignment`'s `startDate` or `dueDate` is created or
+          changed, `dueDate` must be in the future and strictly after
+          `startDate`, and a newly set or modified `startDate` must fall within
+          25 hours in the past and two years in the future.
+      - id: posted-assignment-cannot-revert-to-draft
+        statement: >-
+          Once a `PlatformAssignment` is published (`isDraft = false`), whether
+          SCHEDULED or ASSIGNED, it cannot transition back to DRAFT
+          (`isDraft = true`).
+      - id: started-non-unit-start-date-locked
+        statement: >-
+          Once a `PlatformAssignment` is in the ASSIGNED state (`isDraft = false`
+          and `startDate <= now`), its `startDate` cannot be modified unless its
+          `assignmentType` is UNIT (UNIT_MASTERY or PLACEMENT), which may move
+          its `startDate` into the future to return to SCHEDULED while
+          preserving existing `StudentAssignmentWork` progress.
+      - id: auto-assign-requires-full-classroom
+        statement: >-
+          A `PlatformAssignment` with `shouldAutoAssignToNewStudents = true`
+          (`assigneeMode = all`) must include every current `Student` of its
+          `teaching.Classroom` in its active `StudentAssignmentWork` rows upon
+          creation and update.
+      - id: non-kad-posted-assignment-requires-assignees
+        statement: >-
+          A non-draft `PlatformAssignment` in a grass-roots `teaching.Classroom`
+          that currently has at least one `Student` must have at least one
+          assigned `Student`; only an empty classroom, a draft assignment, or a
+          district (`partnerships.RosteredClassroom`) classroom may have zero
+          assignees.
+      - id: assignees-belong-to-classroom
+        statement: >-
+          Every `Student` assigned to a `PlatformAssignment` must currently be a
+          member of its `teaching.Classroom`.
+      - id: scheduled-posting-sets-assigned-date
+        statement: >-
+          When `Scheduler` posts a scheduled `PlatformAssignment` whose
+          `startDate` has arrived, it sets `assignedDate` to the current time
+          and `isPostedToStudents = true`, notifies assigned students, and
+          publishes an `updated` assignment lifecycle event (`status = open`).
+      - id: pinning-atomic-active-and-capped
+        statement: >-
+          Only a `PlatformAssignment` whose `assignmentType` is atomic
+          (CONTENT, CUSTOM_QUIZ, or WRITING_COACH) and that is neither
+          `isDraft` nor `isArchived` may be pinned, and a `teaching.Classroom`
+          may have at most five pinned assignments at a time; unpinning is
+          always allowed even if the assignment was archived while pinned.
+      - id: archive-soft-deletes-and-emits-delete
+        statement: >-
+          Archiving a `PlatformAssignment` sets `isArchived = true` and
+          `archivedDate` without deleting its `StudentAssignmentWork` rows, and
+          publishes a `deleted` assignment lifecycle event so `lms-connect`
+          removes any corresponding `SyncedLmsAssignment` from the external LMS.
+      - id: deleted-assignable-entity-archives-assignments
+        statement: >-
+          When an `AssignableService` publishes a DELETED lifecycle event for
+          an `(assignmentType, assignableEntityId)` pair, all non-archived
+          `PlatformAssignment` records referencing that pair across every
+          `teaching.Classroom` are archived and emit `deleted` assignment
+          lifecycle events.
+      - id: classroom-join-auto-assigns-active-assignments
+        statement: >-
+          When students are added to a `teaching.Classroom`, `Scheduler`
+          assigns them (or reactivates their soft-deleted `StudentAssignmentWork`
+          rows) on every non-archived `PlatformAssignment` in the classroom with
+          `shouldAutoAssignToNewStudents = true`, and publishes an `updated`
+          assignment lifecycle event carrying the full post-write active student
+          roster read inside the primary read-write transaction.
+      - id: classroom-deletion-hard-deletes-assignments
+        statement: >-
+          When a `teaching.Classroom` is deleted, `Scheduler` hard-deletes all
+          `PlatformAssignment` records in that classroom from AlloyDB and
+          publishes a `deleted` assignment lifecycle event for each assignment
+          that was not already archived.
+
+  StudentAssignmentWork:
+    definition: >-
+      A `Student`'s individual assignment enrollment, progress, and completion
+      record on a `PlatformAssignment` (StudentAssignmentDataUnion in
+      `assignment_students`, with child rows in `assignment_student_tasks`,
+      `assignment_student_skill_scores`, and `assignment_activity_submissions`).
+      Removing a student from an assignment or from the classroom soft-deletes
+      the row by setting `unassignedDate`, preserving their historical
+      completion and best-score data if they are later re-added.
+    attributes:
+      - name: assignmentId
+        type: integer
+      - name: studentKaid
+        type: string
+      - name: assignedDate
+        type: timestamp
+        description: "When the student was assigned (set to the assignment's `startDate` while scheduled, or the assignment/addition timestamp once active)."
+      - name: unassignedDate
+        type: timestamp
+        description: "Non-null when the student has been unassigned from the assignment or removed from the classroom (`isUnassigned = true`)."
+      - name: timeStarted
+        type: timestamp
+        description: "When the student first started working on the assignment."
+      - name: timeCompleted
+        type: timestamp
+        description: "When the student first completed the assignment."
+      - name: numCorrect
+        type: integer
+        description: "Number of items answered correctly on the student's best attempt, for scored assignments (EXERCISE, QUIZ, UNIT_TEST, COURSE_CHALLENGE, CUSTOM_QUIZ, CUSTOM_PRACTICE)."
+      - name: numAttempted
+        type: integer
+        description: "Total number of items attempted on the student's best attempt, for scored assignments."
+      - name: gradePoints
+        type: integer
+        derived: true
+        derivation: >-
+          `100` when the assignment has no best-score fraction (ARTICLE, VIDEO,
+          UNIT_MASTERY, PLACEMENT, AI_GUIDE_ACTIVITY, WRITING_COACH); `0` when
+          `numAttempted` is zero; otherwise `round(numCorrect / numAttempted *
+          100)` on a 0-to-100 scale (`models.GradePoints`).
+      - name: essaySessionId
+        type: string
+        description: "For a WRITING_COACH assignment, the essay session ID linked when the student starts their essay."
+      - name: attachmentUrl
+        type: string
+        derived: true
+        derivation: >-
+          For a completed WRITING_COACH assignment,
+          `https://www.khanacademy.org/writing-coach/assignment/<assignmentId>/<studentKaid>`;
+          empty for all other assignment types.
+    actions:
+      - name: startAssignmentWork
+        actor: Student
+        preserves:
+          - start-work-records-first-timestamp
+      - name: completeAssignmentWork
+        actor: Student
+        preserves:
+          - best-score-bounds-and-strict-improvement
+          - writing-coach-single-submission-with-essay
+          - completion-emits-submission-event
+      - name: unassignStudentOnRemoval
+        actor: Scheduler
+        preserves:
+          - student-removal-soft-deletes-work
+    relationships:
+      - entity: identity.KhanAccount
+        cardinality: "n:1"
+        role: "`Student`"
+      - entity: SyncedLmsSubmission
+        cardinality: "1:1"
+        note: "The external LMS submission record (`submission_district_info`), when synced to an LMS."
+    invariants:
+      - id: start-work-records-first-timestamp
+        statement: >-
+          Starting a `StudentAssignmentWork` record sets `timeStarted` once (on
+          the first start) and, for a WRITING_COACH assignment, binds its
+          `essaySessionId` if none is already linked.
+      - id: best-score-bounds-and-strict-improvement
+        statement: >-
+          When a `StudentAssignmentWork` record has a score (`numCorrect` and
+          `numAttempted`), both values must satisfy `0 <= numCorrect <=
+          numAttempted <= 32767`, and a repeat completion on an already
+          completed scored assignment updates `numCorrect`, `numAttempted`, and
+          `gradePoints` and publishes a `progress_updated` submission event only
+          when the new percentage score strictly exceeds the stored best score.
+      - id: writing-coach-single-submission-with-essay
+        statement: >-
+          Completing a WRITING_COACH `StudentAssignmentWork` record requires a
+          linked `essaySessionId` (`timeStarted` and `essaySessionId` non-empty)
+          and is permitted only once (`timeCompleted` null); completion emits a
+          submission event carrying the teacher review `attachmentUrl`.
+      - id: completion-emits-submission-event
+        statement: >-
+          When a `Student` completes a `StudentAssignmentWork` record for the
+          first time, or strictly improves their best score on a scored
+          assignment, `assignments` sets `timeCompleted` (if not already set)
+          and publishes an assignment submission Pub/Sub message
+          (`progress_updated`) with `gradePoints` (`0` to `100`) and any
+          `attachmentUrl`.
+      - id: student-removal-soft-deletes-work
+        statement: >-
+          Removing a `Student` from a `PlatformAssignment` or from its
+          `teaching.Classroom` sets `unassignedDate` on their
+          `StudentAssignmentWork` row rather than deleting it, and reactivating
+          the student clears `unassignedDate` while preserving `timeStarted`,
+          `timeCompleted`, and their best score.
+
+  CourseMasteryGoal:
+    definition: >-
+      A legacy classroom course-mastery assignment stored in Datastore under
+      the SubjectMasteryAssignment kind (CourseMasteryAssignment in
+      `assignments/models`), requiring assigned students to reach 90 percent
+      mastery across an entire mastery-enabled Khan Academy course (or a MAP
+      4-strand course when `isKmap = true`). Unlike `PlatformAssignment`, it
+      lives in Datastore rather than AlloyDB, is read directly by
+      `admin-reports` and `analytics`, and is not synced to external LMSs by
+      `lms-connect`.
+    attributes:
+      - name: id
+        type: integer
+        description: "The Datastore integer key ID of the SubjectMasteryAssignment entity."
+      - name: classroomDescriptor
+        type: string
+      - name: courseId
+        type: string
+        description: "The Khan Academy course ID (stored in Datastore property `topic_id`)."
+      - name: dueDate
+        type: timestamp
+      - name: isArchived
+        type: boolean
+      - name: isKmap
+        type: boolean
+        description: "True when the course mastery goal was created for a 4-strand MAP Accelerator course."
+    actions:
+      - name: createCourseMasteryGoal
+        actor: Teacher
+        preserves:
+          - course-mastery-requires-mastery-enabled-course
+      - name: evaluateCourseMasteryCompletion
+        actor: Scheduler
+        preserves:
+          - course-mastery-completes-at-ninety-percent
+    relationships:
+      - entity: teaching.Classroom
+        cardinality: "n:1"
+      - entity: identity.KhanAccount
+        cardinality: "n:n"
+        role: "`Student`"
+        note: "Active assigned students (`active_student_data`) and students who reached the goal (`completed_student_data`)."
+    invariants:
+      - id: course-mastery-requires-mastery-enabled-course
+        statement: >-
+          A `CourseMasteryGoal` may be created only for a published course that
+          is mastery-enabled (`CourseMasteryEnabled = true`), with a future
+          `dueDate` and at least one assigned `Student` who belongs to the
+          `teaching.Classroom`.
+      - id: course-mastery-completes-at-ninety-percent
+        statement: >-
+          An active `Student` on a non-archived `CourseMasteryGoal` is recorded
+          as completed in `completed_student_data` once their course mastery
+          percentage on `courseId` reaches at least 90 percent (`0.9`).
+
+  SyncedLmsAssignment:
+    definition: >-
+      The LMS Connect mirror record (AssignmentDistrictInfo in `districts`
+      Datastore and `pkg/models`, paired with AssignmentDistrictInfoAuditLog)
+      tracking a `PlatformAssignment` synced from a district's
+      `partnerships.RosteredClassroom` to an external LMS (Canvas, Schoology, or
+      Google Classroom) via `LmsProvider` (`clever` or `ednition`). Its
+      Datastore key name is the `PlatformAssignment`'s ID, and it coordinates
+      concurrent Pub/Sub workers with a 90-second creation lease
+      (`lmsCreatePendingAt`).
+    attributes:
+      - name: kaAssignmentId
+        type: string
+        description: "Datastore key name and `ka_assignment_id`, matching `PlatformAssignment.id`."
+      - name: lmsAssignmentId
+        type: string
+        description: "External assignment / line-item ID returned by `LmsProvider` once created in the LMS."
+      - name: lmsAssignmentLink
+        type: string
+        description: "Deep link URL to the assignment in the external LMS."
+      - name: classDescriptor
+        type: string
+      - name: cdiKeyId
+        type: integer
+        description: "Datastore key ID of the `partnerships.RosteredClassroom` (`ClassroomDistrictInfo`)."
+      - name: districtKeyId
+        type: integer
+        description: "Datastore key ID of the `partnerships.District`."
+      - name: status
+        type: string
+        description: "Synced LMS status: `draft` (for DRAFT or SCHEDULED) or `open` (for ASSIGNED)."
+      - name: assigneeMode
+        type: AssigneeMode
+      - name: lmsCreatePendingAt
+        type: timestamp
+        description: "Lease timestamp set before calling the external LMS create API to prevent duplicate LMS assignments within a 90-second window (`createPendingLeaseTTL`)."
+      - name: districtSyncMode
+        type: LmsSyncMode
+        derived: true
+        derivation: "The district LMS sync policy configured on the `partnerships.District` governing whether classrooms sync by default (`default_on`), only when opted in (`default_off`), or never (`off`)."
+      - name: providerBridge
+        type: LmsProviderBridge
+        derived: true
+        derivation: >-
+          `clever` when the `partnerships.District` uses Clever SSO; `ednition`
+          when the `partnerships.District` uses ClassLink SSO.
+      - name: targetLmsType
+        type: LmsTargetType
+        description: "The external LMS type (`canvas`, `schoology`, or `google_classroom`) configured on the `partnerships.District`."
+      - name: lastAuditAction
+        type: LmsSyncAuditAction
+        derived: true
+        derivation: "The most recent audit log action (CREATION, UPDATE, or DELETION) written to AssignmentDistrictInfoAuditLog for this entity."
+    actions:
+      - name: syncAssignmentToLms
+        actor: Scheduler
+        preserves:
+          - lms-sync-eligibility-gate
+          - lms-create-lease-prevents-duplicates
+          - unknown-updated-assignment-triggers-classroom-republish
+          - lms-sync-writes-audit-log
+          - roster-diff-creates-and-deletes-submissions
+      - name: deleteAssignmentFromLms
+        actor: Scheduler
+        preserves:
+          - lms-delete-removes-assignment-and-submissions
+          - lms-sync-writes-audit-log
+      - name: resyncClassroomAssignmentsOnToggle
+        actor: Teacher
+        preserves:
+          - classroom-lms-toggle-republishes-or-deletes
+    relationships:
+      - entity: partnerships.RosteredClassroom
+        cardinality: "n:1"
+        note: "The district classroom (`cdi_key_id`) whose LMS section receives the synced assignment."
+      - entity: partnerships.District
+        cardinality: "n:1"
+        note: "The district (`district_key_id`) whose `districtSyncMode` and SSO provider govern the sync."
+      - entity: SyncedLmsSubmission
+        cardinality: "1:n"
+        ownership: owned
+        note: "Per-student LMS submission records (`submission_district_info`) for this synced assignment."
+    invariants:
+      - id: lms-sync-eligibility-gate
+        statement: >-
+          A `PlatformAssignment` is synced to an external `LmsProvider` only
+          when its `teaching.Classroom` is linked to a non-deleted, active
+          `partnerships.RosteredClassroom` (`IsActive()` and non-empty
+          `provider_id`) in a `partnerships.District` that has an active
+          `KHAN_FOR_DISTRICTS` offering, uses Clever SSO or ClassLink SSO, has
+          a non-`off` `districtSyncMode` (`default_on` with classroom `lms_sync`
+          not explicitly false, or `default_off` with classroom `lms_sync`
+          explicitly true), and (for Clever) has a non-empty
+          `lmsConnectIntegrationId`.
+      - id: lms-create-lease-prevents-duplicates
+        statement: >-
+          Before creating an assignment in `LmsProvider`, `lms-connect`
+          atomically claims a `SyncedLmsAssignment` in Datastore with
+          `lmsCreatePendingAt` set to the current time; if another worker holds
+          an unexpired lease (`now - lmsCreatePendingAt < 90s`) and
+          `lmsAssignmentId` is still empty, the duplicate worker skips creation
+          until the lease expires or `lmsAssignmentId` is populated.
+      - id: unknown-updated-assignment-triggers-classroom-republish
+        statement: >-
+          When `lms-connect` receives an `updated` event for a
+          `PlatformAssignment` that has no `SyncedLmsAssignment` in Datastore,
+          it creates that assignment in the LMS and publishes a
+          `districts_trigger_republish_active_assignments_in_classroom_event`
+          message so webapp `assignments` republishes all active, non-archived
+          assignments in the classroom (for up to 200 students) to backfill any
+          other unsynced assignments.
+      - id: roster-diff-creates-and-deletes-submissions
+        statement: >-
+          When a `SyncedLmsAssignment` is created or updated, `lms-connect`
+          compares the event's assigned student KAIDs (resolved to active
+          `partnerships.RosteredUser` records in the district) against existing
+          `SyncedLmsSubmission` rows, creating `SyncedLmsSubmission` records for
+          newly assigned students and deleting `SyncedLmsSubmission` records for
+          students removed from an `individual`-mode assignment.
+      - id: lms-delete-removes-assignment-and-submissions
+        statement: >-
+          When `lms-connect` processes a `deleted` event for a
+          `SyncedLmsAssignment`, it deletes the assignment in `LmsProvider` (if
+          `lmsAssignmentId` is present, treating 404 Not Found as already
+          removed), deletes all of its `SyncedLmsSubmission` records, and
+          deletes the `SyncedLmsAssignment` from Datastore.
+      - id: classroom-lms-toggle-republishes-or-deletes
+        statement: >-
+          When a `Teacher` toggles `lms_sync` on a
+          `partnerships.RosteredClassroom` (permitted only when the
+          `partnerships.District` is eligible for LMS Connect and the user is a
+          teacher or admin of the class), enabling sync triggers a classroom
+          republish of all active `PlatformAssignment` records, whereas
+          disabling sync publishes `deleted` events for every existing
+          `SyncedLmsAssignment` of the classroom so they are removed from the
+          external LMS.
+      - id: lms-sync-writes-audit-log
+        statement: >-
+          Every Datastore creation, update, or deletion of a
+          `SyncedLmsAssignment` or `SyncedLmsSubmission` through `pkg/repo`
+          writes a corresponding CREATION, UPDATE, or DELETION audit log entry
+          (AssignmentDistrictInfoAuditLog or SubmissionDistrictInfoAuditLog) in
+          the same Datastore transaction.
+
+  SyncedLmsSubmission:
+    definition: >-
+      A `Student`'s external LMS submission and grade passback record
+      (SubmissionDistrictInfo in `districts` Datastore and `pkg/models`, paired
+      with SubmissionDistrictInfoAuditLog) for a `SyncedLmsAssignment`. Its
+      Datastore key name is `<kaAssignmentId>--<studentKaid>`, linking the
+      student's `StudentAssignmentWork` on Khan Academy to their external LMS
+      submission (`lmsSubmissionId`) and passing back `gradePoints` and any
+      Writing Coach `attachmentUrl` via `LmsProvider`.
+    attributes:
+      - name: id
+        type: string
+        description: "Composite Datastore key name `<kaAssignmentId>--<studentKaid>`."
+      - name: kaAssignmentId
+        type: string
+      - name: lmsAssignmentId
+        type: string
+      - name: lmsSubmissionId
+        type: string
+        description: "External submission identifier in Clever LMS Connect; optional in Ednition LMS Link, where submissions are addressed by `(classProviderId, lmsAssignmentId, studentProviderId)`."
+      - name: studentKaid
+        type: string
+      - name: udiKeyId
+        type: integer
+        description: "Datastore key ID of the student's `partnerships.RosteredUser` (`UserDistrictInfo`)."
+      - name: districtKeyId
+        type: integer
+      - name: status
+        type: LmsSubmissionState
+      - name: gradePoints
+        type: integer
+        description: "Grade score between 0 and 100 passed back to the external LMS upon submission."
+      - name: completedDate
+        type: timestamp
+    actions:
+      - name: syncSubmissionGradeToLms
+        actor: Scheduler
+        preserves:
+          - submission-sync-passes-grade-and-attachment
+          - submission-for-unsynced-assignment-dropped-without-retry
+          - lms-sync-writes-audit-log
+    relationships:
+      - entity: partnerships.RosteredUser
+        cardinality: "n:1"
+        role: "`Student`"
+        note: "The student's district roster record (`udi_key_id`), whose `provider_id` identifies the student in the external LMS."
+    invariants:
+      - id: submission-sync-passes-grade-and-attachment
+        statement: >-
+          When `lms-connect` processes a `progress_updated` submission event for
+          a `StudentAssignmentWork` record whose `SyncedLmsAssignment` is
+          synced, it updates the student's submission in `LmsProvider` to
+          `submitted` with `gradePoints` (`0` to `100`) and any Writing Coach
+          `attachmentUrl`, and persists the `SyncedLmsSubmission` in Datastore.
+      - id: submission-for-unsynced-assignment-dropped-without-retry
+        statement: >-
+          If a `progress_updated` submission event arrives when no
+          `SyncedLmsAssignment` exists in Datastore (or while its `lmsAssignmentId`
+          is still empty), or when the `SyncedLmsAssignment` is still in `draft`
+          status, `lms-connect` drops and acknowledges the message without
+          failing so non-LMS classrooms do not cause endless Pub/Sub retries.
+
+  GoogleClassroomShare:
+    definition: >-
+      A client-side coursework link shared by a non-child user from the Khan
+      Academy content library to `GoogleShareWidget`
+      (`https://classroom.google.com/share`). Separate from both Google
+      Classroom roster sync in `coaches` and district-level Google Classroom
+      gradebook sync in `lms-connect`, it rewrites the content item's URL under
+      the `/gclassroom` path prefix for conversion tracking and opens Google
+      Classroom's share dialog in a browser popup so the teacher can assign the
+      link directly in Google Classroom.
+    attributes:
+      - name: shareUrl
+        type: string
+        description: "The Khan Academy content URL rewritten with the `/gclassroom` path prefix (`<origin>/gclassroom<pathname><search>`)."
+      - name: title
+        type: string
+        description: "Prefilled coursework title (`Khan Academy: <content title>`)."
+    actions:
+      - name: shareContentToGoogleClassroom
+        actor: Teacher
+        preserves:
+          - google-share-rewrites-url-and-excludes-children
+    relationships:
+      - entity: teaching.Classroom
+        cardinality: "n:1"
+        note: "Optional classroom context when shared from an embedded Khan Academy Classroom view."
+    invariants:
+      - id: google-share-rewrites-url-and-excludes-children
+        statement: >-
+          Sharing content through `GoogleClassroomShare` is hidden from child
+          accounts (`isChildAccount = true`), prefixes the shared URL's path
+          with `/gclassroom` for conversion tracking, and delegates coursework
+          creation to `GoogleShareWidget` without creating a `PlatformAssignment`
+          or `SyncedLmsAssignment` on Khan Academy's backend.
+
+invariants:
+  - id: cross-team-lms-models-in-districts
+    statement: >-
+      `SyncedLmsAssignment` (`assignment_district_info`) and
+      `SyncedLmsSubmission` (`submission_district_info`) and their audit logs are
+      written exclusively by `lms-connect` (owned by Instructional Decisions)
+      to mirror `PlatformAssignment` and `StudentAssignmentWork` records from
+      `assignments`, but their Datastore kinds are registered in webapp's
+      `districts` service and declared in `districts-jobs/pkg/models` (both
+      owned by Identity & Entitlements).
+
+scenarios:
+  - name: Creating, scheduling, and auto-assigning a classroom assignment in an LMS-synced district
+    description: >-
+      A district teacher schedules an exercise assignment for their whole
+      classroom, the scheduler posts it when the start date arrives, a new
+      student joins the class, and LMS Connect mirrors the assignment and
+      roster to Canvas or Google Classroom.
+    actors: [Teacher, Scheduler, Student]
+    steps:
+      - "A `Teacher` in a `teaching.Classroom` linked to a `partnerships.RosteredClassroom` creates a scheduled `PlatformAssignment` (`assignmentType = CONTENT`, `assignmentSubType = EXERCISE`, `itemPickerStrategy = SAME`, `shouldAutoAssignToNewStudents = true`) assigned to every current `Student` in the class with a `startDate` tomorrow and a future `dueDate`, and pins it (within the classroom's five-pin limit)."
+      - "The `assignments` service creates the `PlatformAssignment` and `StudentAssignmentWork` rows in AlloyDB and publishes a `created` event (`status = draft`, `assigneeMode = all`)."
+      - "`Scheduler` (`lms-connect`) verifies that the `partnerships.District` and `partnerships.RosteredClassroom` pass the LMS sync gate, claims the 90-second `lmsCreatePendingAt` lease on `SyncedLmsAssignment`, creates the unpublished assignment in `LmsProvider`, and writes `SyncedLmsAssignment` and `SyncedLmsSubmission` (`status = assigned`) records with creation audit logs."
+      - "When `startDate` arrives, `Scheduler` posts the `PlatformAssignment` (`lifecycleState = ASSIGNED`, `isPostedToStudents = true`, `assignedDate = now`), notifies students, and publishes an `updated` event (`status = open`), which `lms-connect` syncs to `LmsProvider`."
+      - "A new `Student` joins the `teaching.Classroom`; `Scheduler` adds a `StudentAssignmentWork` row for the student inside the primary read-write transaction and publishes an `updated` event with the full active student roster, causing `lms-connect` to create a new `SyncedLmsSubmission` for that student."
+    invariants_touched:
+      - assignment-date-window
+      - posted-assignment-cannot-revert-to-draft
+      - started-non-unit-start-date-locked
+      - auto-assign-requires-full-classroom
+      - non-kad-posted-assignment-requires-assignees
+      - assignees-belong-to-classroom
+      - pinning-atomic-active-and-capped
+      - scheduled-posting-sets-assigned-date
+      - classroom-join-auto-assigns-active-assignments
+      - lms-sync-eligibility-gate
+      - lms-create-lease-prevents-duplicates
+      - roster-diff-creates-and-deletes-submissions
+      - lms-sync-writes-audit-log
+      - cross-team-lms-models-in-districts
+
+  - name: Student completion, best-score improvement, and Writing Coach submission passback
+    description: >-
+      A student completes an exercise twice and submits a Writing Coach essay,
+      passing grades and essay review links back to the external LMS.
+    actors: [Student, Scheduler]
+    steps:
+      - "A `Student` starts an exercise `PlatformAssignment`, setting `timeStarted` on their `StudentAssignmentWork`, and completes it with 3 of 5 items correct (`gradePoints = 60`), emitting a `progress_updated` event."
+      - "`Scheduler` (`lms-connect`) updates the student's `SyncedLmsSubmission` in `LmsProvider` to `submitted` with `gradePoints = 60` and records an update audit log."
+      - "The `Student` retries the exercise and scores 2 of 5 (40 percent, not higher than 60 percent), so their best score is unchanged and no submission event is emitted; on a third attempt they score 4 of 5 (`gradePoints = 80`), updating their best score and syncing `gradePoints = 80` to `LmsProvider`."
+      - "On a Writing Coach `PlatformAssignment`, the `Student` starts the assignment to link their `essaySessionId` and submits their essay once, setting `timeCompleted` and emitting a `progress_updated` event with `gradePoints = 100` and the teacher review `attachmentUrl`, which `lms-connect` attaches to the `SyncedLmsSubmission` in `LmsProvider`."
+    invariants_touched:
+      - start-work-records-first-timestamp
+      - best-score-bounds-and-strict-improvement
+      - writing-coach-single-submission-with-essay
+      - completion-emits-submission-event
+      - submission-sync-passes-grade-and-attachment
+      - submission-for-unsynced-assignment-dropped-without-retry
+
+  - name: Toggling classroom LMS sync, archiving deleted content, and lifecycle cleanup
+    description: >-
+      A teacher toggles LMS sync on a district classroom, an assignable entity
+      is deleted, a student leaves the classroom, and a grassroots teacher
+      shares content to Google Classroom or assigns a course mastery goal.
+    actors: [Teacher, Student, AssignableService, Scheduler]
+    steps:
+      - "When `lms-connect` receives an `updated` event for an assignment not yet in Datastore (or when a `Teacher` enables `lms_sync` on a `partnerships.RosteredClassroom`), it triggers a classroom republish so all active `PlatformAssignment` records in the classroom are synced to `LmsProvider`."
+      - "When a `Student` is removed from a `teaching.Classroom`, `Scheduler` soft-deletes their `StudentAssignmentWork` row (`unassignedDate = now`) while preserving their completion history."
+      - "An `AssignableService` deletes a custom quiz or content item; `assignments` archives every non-archived `PlatformAssignment` referencing that entity across all classrooms and publishes `deleted` events, causing `lms-connect` to delete the corresponding `SyncedLmsAssignment` and `SyncedLmsSubmission` records from `LmsProvider` and Datastore."
+      - "When the `Teacher` later disables `lms_sync` on the classroom (or when a `teaching.Classroom` is deleted), `deleted` events remove all remaining `SyncedLmsAssignment` records for that classroom."
+      - "In a grassroots `teaching.Classroom`, the `Teacher` creates a Datastore `CourseMasteryGoal` on a mastery-enabled course (which `Scheduler` marks complete when a `Student` reaches 90 percent mastery) and shares an article via `GoogleClassroomShare` to `GoogleShareWidget` with a `/gclassroom` tracking URL."
+    invariants_touched:
+      - unknown-updated-assignment-triggers-classroom-republish
+      - classroom-lms-toggle-republishes-or-deletes
+      - student-removal-soft-deletes-work
+      - archive-soft-deletes-and-emits-delete
+      - deleted-assignable-entity-archives-assignments
+      - lms-delete-removes-assignment-and-submissions
+      - classroom-deletion-hard-deletes-assignments
+      - course-mastery-requires-mastery-enabled-course
+      - course-mastery-completes-at-ninety-percent
+      - google-share-rewrites-url-and-excludes-children

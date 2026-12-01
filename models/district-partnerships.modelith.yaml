@@ -5,14 +5,15 @@ title: District Partnerships
 description: >-
   How Khan Academy represents the school systems it partners with, and how
   their rosters become people and classrooms on the site. It covers the
-  partnership tree (meta districts, districts and schools), memoranda of
-  agreement, rostered users and classrooms, partnership admins, admin
-  co-teacher grants and roster jobs. The model is implemented twice today: by
-  the webapp `districts` service and by the districts-jobs repository
-  (rostering and partnership jobs). Khanmigo provisioning, report
-  configuration, learning-paths placement, MAP test results and LMS sync
-  records are stored by the same code but belong to other contexts, and are
-  left out on purpose.
+  partnership tree (meta districts, districts and schools), spreadsheet-based
+  partnership-tree editing and country partner access for international
+  partnerships, memoranda of agreement, rostered users and classrooms,
+  partnership admins, admin co-teacher grants and roster jobs. The model is
+  implemented twice today: by the webapp `districts` service and by the
+  districts-jobs repository (rostering, `khanx` and `khanxadmin`). Khanmigo
+  provisioning, report configuration, learning-paths placement, MAP test
+  results and LMS sync records are stored by the same code but belong to other
+  contexts, and are left out on purpose.
 
 imports:
   - scope: identity
@@ -41,6 +42,7 @@ glossary:
   SyncedClass: "A rostered classroom created or updated by a roster job from its district's combined roster, as opposed to one created when a teacher marks a class as a district class or upgrades a grassroots class. This is what the model means by centrally rostered. The sync's checks apply whatever the roster source, so it is wider than the code's IsCentralized check, which counts only the clever, classlink, khan_admin and automated_tests_centralized sources."
   Scheduler: "The automated jobs and event handlers in webapp and districts-jobs that act without a person asking, such as the nightly roster sync and the handlers that run when a class gains students."
   KhanStaff: "Khan Academy employees and volunteers who set up and maintain partnerships, such as the partnerships and roster operations teams."
+  CountryPartner: "An external or internal partner granted read-only access to the agreement and classroom grace-period overviews for a specific country through its country partner Google group."
 
 enums:
   MoaState:
@@ -134,6 +136,50 @@ enums:
         definition: "Khan Academy Assessments."
       - name: ASSESSMENTS_PILOTS
         definition: "Pilots of Khan Academy Assessments. Independent of ASSESSMENT: a district can have neither, either or both."
+  SpreadsheetPromotionStatus:
+    description: >-
+      The lifecycle state of the most recent attempt to promote a validated
+      `PartnershipSpreadsheet` into the live `Partnership` tree.
+    values:
+      - name: pending
+        definition: "A promotion has started and holds the transactional promotion lock on the `PartnershipSpreadsheet`."
+      - name: success
+        definition: "The tree changes, ancestor events and meta-district reporting table rebuild all completed, and the promotion time was recorded."
+      - name: failed
+        definition: "Promotion failed during tree application, ancestor event publication or the meta-district reporting table rebuild."
+  SpreadsheetPromotionFailureReason:
+    description: >-
+      Which step failed when a `PartnershipSpreadsheet` promotion ends in
+      failed status.
+    values:
+      - name: apply
+        definition: "Applying `MetaDistrict`, `District` and `School` state transitions to Datastore, AlloyDB, AI Guide or Pub/Sub failed."
+      - name: cedar_events
+        definition: "Sending district ancestor events to webapp failed."
+      - name: meta_districts
+        definition: "Rebuilding the transitive meta-district to district table in AlloyDB failed."
+  EduOrganizationSource:
+    description: >-
+      An external public school directory source included in a country's
+      published `CountryEduOrgDataset`.
+    values:
+      - name: NCES
+        definition: "National Center for Education Statistics (United States)."
+      - name: INEP
+        definition: "Instituto Nacional de Estudos e Pesquisas Educacionais Anísio Teixeira (Brazil)."
+      - name: UDISE
+        definition: "Unified District Information System for Education (India)."
+      - name: OTHER
+        definition: "Any other national or regional school catalog source."
+  KhanxRole:
+    description: >-
+      The role a `KhanxRoleGrant` gives a person in the international
+      partnerships tool.
+    values:
+      - name: admin
+        definition: "Full international partnerships administrator across all supported countries, able to view, reset, validate and promote partnership spreadsheets, impersonate country partners and manage country partner groups."
+      - name: partner
+        definition: "Read-only country partner for one country, able to view that country's agreement expiry overview and classroom grace-period overview."
 
 entities:
   Partnership:
@@ -156,6 +202,10 @@ entities:
         cardinality: "1:1..n"
         role: "`Member`"
         note: "A partnership always contains at least one district; a standalone district is its own partnership."
+      - entity: PartnershipSpreadsheet
+        cardinality: "1:0..1"
+        ownership: owned
+        note: "Present once an international partnerships administrator generates a spreadsheet for the partnership."
     invariants:
       - id: partnership-single-root
         statement: >-
@@ -782,6 +832,213 @@ entities:
         description: >-
           Run each night in districts-jobs for every `District` with syncing on: fetch every roster source, merge them into one `CombinedRoster`, check it, and create, update or remove schools, rostered users and rostered classrooms to match.
 
+  PartnershipSpreadsheet:
+    definition: >-
+      A versioned Google Sheet and its tracking record through which `KhanStaff`
+      view, edit, validate and promote the hierarchy of `MetaDistrict`,
+      `District` and teacher-directed `School` nodes of a `Partnership`. Each
+      reset archives the previous sheet by renaming it with its deletion
+      timestamp, increments the version counter and populates a fresh sheet from
+      the live `Partnership` tree. The code calls the Datastore record
+      PartnershipSpreadsheet.
+    attributes:
+      - name: spreadsheetId
+        type: string
+        description: "The Google Sheets document ID inside the partnership's shared-drive folder."
+      - name: spreadsheetCount
+        type: integer
+        description: "Monotonically increasing version counter of spreadsheets generated for the partnership."
+      - name: validatedChecksum
+        type: string
+        description: "SHA-256 digest of the sheet rows recorded when the spreadsheet last passed validation; empty when unvalidated or after validation fails."
+      - name: validatedAt
+        type: timestamp
+        description: "When the spreadsheet last passed validation; unset when unvalidated or after validation fails."
+      - name: validatedBy
+        type: string
+        description: "Email of the administrator who ran the last successful validation."
+      - name: promotedAt
+        type: timestamp
+        description: "When the spreadsheet was last promoted into the live partnership tree."
+      - name: promotedBy
+        type: string
+        description: "Email of the administrator or CLI actor who triggered the promotion."
+      - name: promotionStatus
+        type: SpreadsheetPromotionStatus
+        description: "Status of the most recent promotion attempt."
+      - name: promotionFailureReason
+        type: SpreadsheetPromotionFailureReason
+        description: "Step that failed when the most recent promotion ended in failed status."
+    relationships:
+      - entity: CountryEduOrgDataset
+        cardinality: "n:0..1"
+        note: "The published country school catalog against which non-test teacher-directed school IDs are checked during validation."
+    invariants:
+      - id: spreadsheet-row-either-clever-or-school
+        statement: >-
+          Every data row of a `PartnershipSpreadsheet` either names a Clever
+          `District` (with a unique Clever ID and empty school ID and school
+          name) or names a teacher-directed `School` (with a unique school ID
+          and non-empty school name, and an empty Clever ID), and carries a
+          supported language code; all rows in a promoted sheet share one
+          language code and each school or Clever ID has a single ancestor path
+          to the root.
+      - id: spreadsheet-existing-level-ids-must-match-partnership
+        statement: >-
+          Every active hierarchy level on a `PartnershipSpreadsheet` row has a
+          non-empty level name, any non-empty level ID already belongs to a
+          `MetaDistrict` or `District` in the `Partnership` with the same level
+          name across every row that cites that ID, and new `MetaDistrict` or
+          `District` nodes leave their level ID blank so a new ID is assigned on
+          promotion.
+      - id: spreadsheet-validation-records-checksum
+        statement: >-
+          Validating a `PartnershipSpreadsheet` highlights warnings in yellow
+          and errors in red on the sheet; if any error or fatal issue is found
+          the validation checksum and timestamp are cleared, whereas if only
+          warnings or no issues are found the current row checksum, timestamp
+          and validator email are saved alongside a diff preview and any schools
+          missing from the country's `CountryEduOrgDataset` or conflicting with
+          another active `School`.
+      - id: spreadsheet-promotion-requires-matching-validated-checksum
+        statement: >-
+          A `PartnershipSpreadsheet` can be promoted only when it has a recorded
+          validation checksum and timestamp, its current row checksum still
+          equals that validated checksum, no other promotion is currently
+          pending on it, and it has not already been promoted since that
+          validation.
+      - id: spreadsheet-promotion-preserves-centralized-schools
+        statement: >-
+          Promoting a `PartnershipSpreadsheet` never creates, modifies, moves or
+          deletes any `School` whose own roster source or parent `District`'s
+          roster source is centralized.
+      - id: spreadsheet-promotion-cascades-tree-changes
+        statement: >-
+          Promoting a `PartnershipSpreadsheet` applies the diff to the live
+          `Partnership`: newly added `School` records are appended to the
+          administered schools of every global district admin `RosteredUser` in
+          their `District`; a moved or soft-deleted `School` is removed from
+          every school admin `RosteredUser` (clearing admin and moderator flags
+          and soft-deleting any non-teacher `RosteredUser` left with no schools)
+          and its active `RosteredClassroom` records are soft-deleted; a removed
+          `District` has its active Khanmigo users disabled, is soft-deleted and
+          downgraded with its `RosteredUser` and `RosteredClassroom` records
+          deleted and its ID removed from every `PartnershipAdmin`; a removed
+          `MetaDistrict` is hard-deleted along with any `PartnershipAdmin`
+          scoped to it; and district ancestor events and the transitive
+          `MetaDistrict` to `District` reporting table are updated.
+    actions:
+      - name: viewOrGeneratePartnershipSpreadsheet
+        actor: KhanStaff
+        preserves: [partnership-single-root]
+        description: >-
+          Return the existing `PartnershipSpreadsheet` for a `Partnership`, or generate its first Google Sheet from the current `Partnership` tree inside the shared-drive folder.
+      - name: resetPartnershipSpreadsheet
+        actor: KhanStaff
+        preserves: [spreadsheet-promotion-requires-matching-validated-checksum]
+        description: >-
+          Rename the current Google Sheet as deleted, increment the version counter, generate a fresh sheet from the live `Partnership` tree, and clear the validation checksum and timestamp.
+      - name: validatePartnershipSpreadsheet
+        actor: KhanStaff
+        preserves: [spreadsheet-row-either-clever-or-school, spreadsheet-existing-level-ids-must-match-partnership, spreadsheet-validation-records-checksum]
+        description: >-
+          Validate the headers, level IDs, school or Clever rows and language codes of a `PartnershipSpreadsheet`, annotate the sheet cells, record or clear the validation checksum, and return the tree diff preview.
+      - name: promotePartnershipSpreadsheet
+        actor: KhanStaff
+        preserves: [spreadsheet-promotion-requires-matching-validated-checksum, spreadsheet-promotion-preserves-centralized-schools, spreadsheet-promotion-cascades-tree-changes, school-same-district, district-deletion-cascades, changes-are-audited]
+        description: >-
+          Lock a validated `PartnershipSpreadsheet` as pending, apply its `MetaDistrict`, `District` and `School` additions, moves and removals to the live `Partnership` and reporting tables, emit ancestor events, and mark promotion succeeded or failed.
+
+  CountryEduOrgDataset:
+    definition: >-
+      The live published version of the public school directory for one country,
+      synchronized from the school-picker dataset publication stream by
+      `khanxadmin` so that `PartnershipSpreadsheet` validation checks
+      teacher-directed schools against the same school catalog teachers pick
+      from on the site. The code calls it EduOrgDatasetDistrictInfo.
+    attributes:
+      - name: countryCode
+        type: string
+        description: "ISO 3166-1 alpha-2 country code that uniquely keys the country's live dataset record."
+      - name: versionId
+        type: string
+        description: "UUID of the published school-picker dataset version."
+      - name: publishedAt
+        type: timestamp
+        description: "When the dataset version was published."
+      - name: expiresAt
+        type: timestamp
+        description: "Optional expiration time for the dataset record."
+      - name: externalSources
+        type: EduOrganizationSource
+        description: "External school directory sources included in this published version."
+    invariants:
+      - id: edu-org-dataset-requires-verified-publication
+        statement: >-
+          A `CountryEduOrgDataset` is updated only from a dataset publication
+          message whose cryptographic signature and payload are valid; unsigned,
+          forged or malformed messages are acknowledged and dropped without
+          modifying the country's live dataset version.
+      - id: edu-org-dataset-one-live-version-per-country
+        statement: >-
+          Each country has at most one canonical `CountryEduOrgDataset` keyed by
+          its country code, and publishing a new version replaces the country's
+          live `versionId` and `externalSources` in place.
+    actions:
+      - name: recordEduOrgDatasetPublication
+        actor: Scheduler
+        preserves: [edu-org-dataset-requires-verified-publication, edu-org-dataset-one-live-version-per-country]
+        description: >-
+          Verify the HMAC signature on a published school dataset event in `khanxadmin` and upsert the country's `CountryEduOrgDataset`.
+
+  KhanxRoleGrant:
+    definition: >-
+      A person's access grant in the international partnerships tool, resolved
+      from Google Cloud Identity group membership: either global `KhanStaff`
+      admin access across all supported countries or `CountryPartner` read-only
+      overview access for a specific country.
+    attributes:
+      - name: userEmail
+        type: string
+        description: "Normalized bare email address of the granted user."
+      - name: role
+        type: KhanxRole
+        description: "Whether the grant confers global admin access or per-country partner access."
+      - name: countryCode
+        type: string
+        description: "Supported two-letter country code the grant applies to."
+    invariants:
+      - id: khanx-admin-requires-staff-domain-and-group
+        statement: >-
+          A `KhanxRoleGrant` with role admin is granted only to a user with a
+          Khan Academy staff email address who is a member of the international
+          admin group; an external email address never receives the admin role
+          even if present in that group, and a user with neither admin nor any
+          country partner grant is denied access.
+      - id: khanx-partner-group-protects-managers
+        statement: >-
+          Adding or removing a `CountryPartner` `KhanxRoleGrant` accepts only a
+          single bare email address, evicts the user's cached grants immediately,
+          and never lists or removes an owner or manager of the country's
+          partner group.
+      - id: khanx-impersonation-only-narrows-access
+        statement: >-
+          When `KhanStaff` with an admin `KhanxRoleGrant` impersonate a
+          `CountryPartner`, their effective grants are narrowed to the partner
+          role in the intersection of their allowed countries and the requested
+          countries, and can never expand their countries or permissions.
+    actions:
+      - name: manageCountryPartnerAccess
+        actor: KhanStaff
+        preserves: [khanx-admin-requires-staff-domain-and-group, khanx-partner-group-protects-managers]
+        description: >-
+          Add or remove a `CountryPartner` member in a country's partner Google group and evict their cached `KhanxRoleGrant`.
+      - name: viewCountryPartnershipOverviews
+        actor: CountryPartner
+        preserves: [khanx-admin-requires-staff-domain-and-group, khanx-impersonation-only-narrows-access]
+        description: >-
+          View a country's `MemorandumOfAgreement` expiration overview (ordered by fewest days until effective expiration) and `RosteredClassroom` grace-period overview (ordered by classes expiring within 7 days, then 30 days, then total grace-period classes).
+
 invariants:
   - id: under-age-accounts-purged
     statement: >-
@@ -1007,5 +1264,36 @@ scenarios:
       - "Its `School`, `RosteredUser`, `RosteredClassroom`, `RosterJob` and `MemorandumOfAgreement` records are treated as deleted along with it."
     invariants_touched:
       - partnership-test-flag-inherited
+      - district-deletion-cascades
+      - changes-are-audited
+
+  - name: Editing and promoting an international partnership tree via spreadsheet
+    description: >-
+      An international partnerships administrator validates and promotes
+      spreadsheet edits to a country partnership tree while managing country
+      partner overview access.
+    actors: [KhanStaff, CountryPartner, Scheduler]
+    steps:
+      - "`Scheduler` in `khanxadmin` verifies the cryptographic signature on a school-picker dataset publication event and updates the country's `CountryEduOrgDataset` with the new version ID; an unsigned event is acknowledged and dropped."
+      - "`KhanStaff` holding an admin `KhanxRoleGrant` (requiring both a Khan Academy staff email and membership in the international admin group) add a `CountryPartner` bare email to the country's partner group; group owners and managers are protected from removal."
+      - "The `CountryPartner` views the country's `MemorandumOfAgreement` expiration overview and `RosteredClassroom` grace-period overview; `KhanStaff` impersonating that `CountryPartner` have their effective permissions narrowed to partner read access in that country."
+      - "`KhanStaff` generate or reset the `PartnershipSpreadsheet` for a multi-level `Partnership`, archiving the previous sheet with its deletion timestamp and clearing the validation checksum."
+      - "They edit the sheet to add a new teacher-directed `School`, move an existing `School` to another `District`, and remove a `District` and a `MetaDistrict`; every row specifies either a unique Clever ID or a unique school ID and name with one shared language code, and new nodes leave their level ID blank."
+      - "Validation checks level IDs against the `Partnership` and school IDs against the country's `CountryEduOrgDataset`, highlights any duplicate school-name warnings in yellow without blocking, and records the SHA-256 `validatedChecksum` and timestamp on the `PartnershipSpreadsheet`."
+      - "`KhanStaff` promote the `PartnershipSpreadsheet`; because its live checksum still matches `validatedChecksum` and no other promotion is pending, promotion locks the record as pending and applies the tree transitions while leaving any centrally rostered `School` untouched."
+      - "The new `School` is added to every global district admin `RosteredUser` in its `District`; the moved `School` has its old `RosteredClassroom` records soft-deleted and is removed from its old school admins; the removed `District` has its Khanmigo users disabled and is soft-deleted with its `RosteredUser` and `RosteredClassroom` records; the removed `MetaDistrict` and its scoped `PartnershipAdmin` records are hard-deleted; and ancestor events and the `MetaDistrict` reporting table are updated before promotion is marked succeeded."
+    invariants_touched:
+      - edu-org-dataset-requires-verified-publication
+      - edu-org-dataset-one-live-version-per-country
+      - khanx-admin-requires-staff-domain-and-group
+      - khanx-partner-group-protects-managers
+      - khanx-impersonation-only-narrows-access
+      - spreadsheet-row-either-clever-or-school
+      - spreadsheet-existing-level-ids-must-match-partnership
+      - spreadsheet-validation-records-checksum
+      - spreadsheet-promotion-requires-matching-validated-checksum
+      - spreadsheet-promotion-preserves-centralized-schools
+      - spreadsheet-promotion-cascades-tree-changes
+      - school-same-district
       - district-deletion-cascades
       - changes-are-audited

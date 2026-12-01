@@ -1,0 +1,792 @@
+# yaml-language-server: $schema=https://modelith.sh/schema/domain-model/v1.json
+kind: DomainModel
+version: v1
+title: District Reporting
+description: >-
+  How Khan Academy builds, schedules and serves district and school progress
+  reports, CSV data exports, district goals and approved SIS course mappings.
+  The model is split across two repositories and two webapp services today:
+  webapp `districts` (`districts/reporting` and `districts/models`) stores and
+  initiates CSV report requests (EphemeralRecordEvent), recurring schedules
+  (EphemeralRecordEventSchedule) and the eight per-report-type configuration
+  kinds (DistrictReportConfig*); `districts-jobs` (`admin-reports`) schedules
+  recurring runs, claims and executes report jobs against the reporting
+  database and external Datastore kinds, uploads CSVs to Cloud Storage, streams
+  scheduled rows to BigQuery, and marks runs complete; and webapp
+  `progress-reports` owns the reporting Postgres projection (`window_roster`,
+  `course_sis`, `course_sis_approved`, `goal`, `target`, and the rollup and
+  precache tables) together with the RollupLock Datastore kind that serialises
+  10-minute SQL rollups.
+
+imports:
+  - scope: identity
+    path: ./identity-and-accounts.modelith.yaml
+  - scope: partnerships
+    path: ./district-partnerships.modelith.yaml
+
+glossary:
+  Requester: "The administrator or staff member whose `identity.KhanAccount` requested an on-demand `ReportRequest` or created a `ReportSchedule`."
+  Admin: "A district or school administrator (`partnerships.RosteredUser` or `partnerships.PartnershipAdmin`) with administrative rights over the selected node or schools."
+  ServiceAdmin: "An internal Khan Academy service account or staff member acting with service-admin authority."
+  SelectedNode: "The `partnerships.District` or `partnerships.MetaDistrict` chosen as the root scope of a report."
+  AdministeredChild: "A child `partnerships.MetaDistrict`, `partnerships.District` or `partnerships.School` under the `SelectedNode` that the `Requester` is authorised to administer."
+  ReportScheduler: "The `admin-report-scheduler` cron job in `districts-jobs/admin-reports` that validates newly created `ReportSchedule` records and triggers due active schedules every 20 minutes."
+  ReportWorker: "The `adminreport` worker in `districts-jobs/admin-reports` that consumes `district_create_report_ephemeral_record_event` Pub/Sub messages, builds the CSV (and optional `BigQueryExport` rows), uploads the file to Cloud Storage, and calls back to webapp to complete the `ReportRequest`."
+  RollupWorker: "The 10-minute Kubernetes cron job in `progress-reports/cmd/rollup` that aggregates daily learning-time and mastery events into the reporting database tables under a `RollupJobLock`."
+  SignedDownloadURL: "A short-lived (5-minute) V4 signed URL for the `ephemeral.khanacademy.org` Cloud Storage bucket, issued only to the original `Requester` or a `ServiceAdmin`."
+  UserIntentFields: "The subset of `ReportConfig` fields compared when checking whether an identical on-demand `ReportRequest` is already in flight (`configsMatch`): `selectedNodeId`, `childIds`, `reportType`, `startDate`, `endDate`, `duration`, `rollupType`, and the report-type-specific filter fields, excluding ambient fields such as `kaLocale`, `countryCode`, `includeKhanmigoUsage` and `usesStagingDb`."
+  BigQueryExport: "Streaming of scheduled report rows and a `districts_scheduled_reports` metadata record to BigQuery when a `ReportSchedule` has `writeToBigQuery` enabled."
+  SchoolYearWindow: "A district's current school-year date range in `current_district_year`, or the rostered membership window in `window_roster` maintained by rostering and partnership jobs."
+
+enums:
+  ReportType:
+    description: >-
+      The kind of administrative CSV report requested or scheduled. Each
+      supported value maps to one of the eight DistrictReportConfig* Datastore
+      kinds (`MASTERY_STUDENT` and `MASTERY_CLASS` share
+      DistrictReportConfigMastery).
+    values:
+      - name: OVERALL_DI2
+        definition: "District Insights 2.0 overall progress and learning-time report (DistrictReportConfigOverall). Includes unactivated rostered students."
+      - name: MAP_DI2
+        definition: "District Insights 2.0 Learning Paths (MAP Accelerator) overall report (DistrictReportConfigLearningPathsOverall). Includes unactivated rostered students."
+      - name: KAD_SKILLS_PROGRESS
+        definition: "Khan Academy Districts skills progress report (DistrictReportConfigKADSkills). Requires at least one course ID."
+      - name: MAP_SKILLS_PROGRESS
+        definition: "Learning Paths (MAP Accelerator) skills progress report (DistrictReportConfigLearningPathsSkills). Optional strand and instructional-area band filters."
+      - name: MASTERY_STUDENT
+        definition: "Per-student course and unit mastery progress report (DistrictReportConfigMastery)."
+      - name: MASTERY_CLASS
+        definition: "Per-classroom course and unit mastery progress report (DistrictReportConfigMastery)."
+      - name: COURSE_CHALLENGE_SKILLS
+        definition: "Course-challenge skill performance report (DistrictReportConfigCourseChallenge)."
+      - name: KHANMIGO_USAGE
+        definition: "Khanmigo student and teacher usage report (DistrictReportConfigKhanmigo)."
+      - name: ASSESSMENT_PERFORMANCE
+        definition: "Interim assessment performance report (DistrictReportConfigAssessmentPerformance). Requires an assessment series ID and school year ID, and only supports student granularity."
+  ConfigKind:
+    description: >-
+      The concrete Datastore kind in which a `ReportConfig` is stored, chosen
+      from its reportType by `configKindForReportType`.
+    values:
+      - name: DistrictReportConfigOverall
+        definition: "Config kind for `OVERALL_DI2`."
+      - name: DistrictReportConfigLearningPathsOverall
+        definition: "Config kind for `MAP_DI2`."
+      - name: DistrictReportConfigKADSkills
+        definition: "Config kind for `KAD_SKILLS_PROGRESS`."
+      - name: DistrictReportConfigLearningPathsSkills
+        definition: "Config kind for `MAP_SKILLS_PROGRESS`."
+      - name: DistrictReportConfigMastery
+        definition: "Config kind shared by `MASTERY_STUDENT` and `MASTERY_CLASS`."
+      - name: DistrictReportConfigCourseChallenge
+        definition: "Config kind for `COURSE_CHALLENGE_SKILLS`."
+      - name: DistrictReportConfigKhanmigo
+        definition: "Config kind for `KHANMIGO_USAGE`."
+      - name: DistrictReportConfigAssessmentPerformance
+        definition: "Config kind for `ASSESSMENT_PERFORMANCE`."
+  Granularity:
+    description: >-
+      The aggregation level (`rollupType`) of a report's output rows. An empty
+      `rollupType` on a config is normalised to STUDENT.
+    values:
+      - name: STUDENT
+        definition: "Base per-student output rows (pipeline report)."
+      - name: CLASSROOM
+        definition: "Aggregated by classroom."
+      - name: TEACHER
+        definition: "Aggregated by teacher."
+      - name: GRADE
+        definition: "Aggregated by student grade level."
+      - name: SCHOOL
+        definition: "Aggregated by school."
+  EphemeralStatus:
+    description: >-
+      The fulfillment state of a `ReportRequest` (EphemeralRecordEvent in
+      Datastore). Stored as an integer (`0` Running, `1` Cancelled, `2` Done,
+      `3` Failed, `4` Pending).
+    values:
+      - name: Pending
+        definition: "Created and published to `district_create_report_ephemeral_record_event`, waiting for a `ReportWorker` to claim it."
+      - name: Running
+        definition: "Claimed by a `ReportWorker` and currently generating output."
+      - name: Done
+        definition: "CSV uploaded to Cloud Storage (with a 7-day blob expiry) and marked complete in webapp."
+      - name: Failed
+        definition: "Generation failed; may be retried by a `ReportWorker` (transitioning back to Running) unless terminal."
+      - name: Cancelled
+        definition: "Cancelled or dismissed by the `Requester` or a `ServiceAdmin`. A Cancelled request cannot be claimed or marked Done."
+  ScheduleStatus:
+    description: >-
+      The lifecycle state of a recurring `ReportSchedule`
+      (EphemeralRecordEventSchedule in Datastore).
+    values:
+      - name: created
+        definition: "Newly created via `scheduleCSVExport`; waiting for the `ReportScheduler` to validate its cron expression and minimum interval."
+      - name: active
+        definition: "Validated and scheduled to trigger whenever `runAt` is reached."
+      - name: inactive
+        definition: "Paused so the `ReportScheduler` does not trigger new runs."
+      - name: error
+        definition: "Halted because cron validation failed, the schedule frequency is shorter than the minimum allowed interval, or a triggered `ReportRequest` failed."
+  DistrictGoalType:
+    description: >-
+      The single high-level focus goal chosen by a `partnerships.District` in
+      `progress-reports`, which seeds default `DistrictGoal` target rows.
+    values:
+      - name: GRADE_LEVEL_PROFICIENCY
+        definition: "Focus on grade-level proficiency in math; seeds default ACTIVATION (80%) and math `SKILLS_TO_PROFICIENT` (2/week) targets."
+      - name: SAT
+        definition: "Focus on SAT preparation; seeds default ACTIVATION (80%) and SAT `SKILLS_TO_PROFICIENT` (2/week) targets."
+      - name: FILLING_GAPS
+        definition: "Focus on filling foundational gaps across all domains; seeds default ACTIVATION (80%), `SKILLS_TO_PROFICIENT` (2/week) and `LEARNING_MINUTES` (50% at 30 min/week) targets."
+      - name: KHANMIGO
+        definition: "Focus on Khanmigo adoption; seeds default ACTIVATION (80%) and KHANMIGO (50%) targets."
+      - name: OTHER
+        definition: "Custom district focus; seeds the same default targets as `FILLING_GAPS`."
+  TargetType:
+    description: >-
+      A measurable district progress target tracked under a `DistrictGoal`.
+    values:
+      - name: ACTIVATION
+        definition: "Percentage of rostered students who have activated their accounts."
+      - name: COURSE_MASTERY
+        definition: "Percentage of students reaching mastery in a specific course (`courseId` required) and optional grade list."
+      - name: KHANMIGO
+        definition: "Percentage of rostered users actively using Khanmigo."
+      - name: LEARNING_MINUTES
+        definition: "Percentage of students meeting a weekly learning-minutes threshold (`numPerWeek`)."
+      - name: SKILLS_LEVELED_UP
+        definition: "Weekly skills leveled up per student (`numPerWeek`)."
+      - name: SKILLS_TO_PROFICIENT
+        definition: "Weekly skills brought to proficiency per student (`numPerWeek`)."
+  TargetStatus:
+    description: >-
+      Whether a district's rounded actual metric meets its configured
+      `DistrictGoal` target threshold.
+    values:
+      - name: BELOW_TARGET
+        definition: "Rounded actual value is strictly less than the target."
+      - name: ON_TARGET
+        definition: "Rounded actual value equals the target."
+      - name: ABOVE_TARGET
+        definition: "Rounded actual value is strictly greater than the target."
+
+entities:
+  ReportRequest:
+    definition: >-
+      A single execution request for an administrative CSV export, stored as an
+      EphemeralRecordEvent Datastore entity. It is created either on demand by
+      a `Requester` (`scheduleId` absent) or automatically when the
+      `ReportScheduler` triggers a due `ReportSchedule` (`scheduleId` set), owns
+      an immutable `ReportConfig` keyed by the same UUID, tracks school and
+      district progress counters and status transitions, and governs who may
+      obtain a `SignedDownloadURL` for the resulting Cloud Storage object.
+    attributes:
+      - name: id
+        type: string
+        description: "UUID (`Key.Name`) shared with its owned `ReportConfig`."
+      - name: kaid
+        type: string
+        description: "The `identity.KhanAccount` ID of the `Requester`."
+      - name: partnershipId
+        type: string
+        description: "The root `partnerships.District` or `partnerships.MetaDistrict` ID resolved from `selectedNodeId`."
+      - name: reportType
+        type: ReportType
+      - name: status
+        type: EphemeralStatus
+      - name: notifyByEmail
+        type: boolean
+      - name: scheduleId
+        type: string
+        description: "Optional ID of the `ReportSchedule` that triggered this request; empty for on-demand requests."
+      - name: createdAt
+        type: timestamp
+      - name: expiresAt
+        type: timestamp
+        description: "Defaults to 2 years after `createdAt`; inherited by the owned `ReportConfig`."
+      - name: blobCreatedAt
+        type: timestamp
+      - name: blobExpiresAt
+        type: timestamp
+        description: "Set to 7 days after completion when the CSV is uploaded to Cloud Storage."
+      - name: fileName
+        type: string
+      - name: objectName
+        type: string
+        description: "UTF-8 object path in the `ephemeral.khanacademy.org` Cloud Storage bucket."
+      - name: fileSize
+        type: string
+      - name: attemptNumber
+        type: integer
+        description: "Incremented each time a `ReportWorker` claims the request for execution."
+      - name: totalDistricts
+        type: integer
+      - name: finishedDistricts
+        type: integer
+      - name: totalSchools
+        type: integer
+      - name: finishedSchools
+        type: integer
+      - name: jsonError
+        type: string
+        description: "Serialised failure details when `status` is Failed."
+    actions:
+      - name: requestCSVExport
+        actor: Requester
+        preserves:
+          - requester-must-match-caller-or-service-admin
+          - request-and-config-stored-atomically
+          - request-expires-after-two-years
+          - no-duplicate-in-flight-on-demand-request
+        description: "Validate the input filters, verify no matching on-demand request is already Pending or Running, store the `ReportRequest` in Pending status with its `ReportConfig`, and publish to `district_create_report_ephemeral_record_event`."
+      - name: claimReportRequest
+        actor: ReportWorker
+        preserves:
+          - claim-only-from-pending-or-failed
+        description: "Transactionally transition a Pending or Failed request to Running, increment `attemptNumber`, and reset progress counters and `jsonError`."
+      - name: markReportComplete
+        actor: ReportWorker
+        preserves:
+          - cancelled-request-cannot-complete
+          - blob-expires-after-seven-days
+          - scheduled-run-updates-schedule-on-completion
+        description: "Upload the generated CSV to Cloud Storage (and optional `BigQueryExport`), transition the request to Done with a 7-day `blobExpiresAt`, update any parent `ReportSchedule`, and send a notification email if `notifyByEmail` is true."
+      - name: markReportFailed
+        actor: ReportWorker
+        preserves:
+          - failed-scheduled-run-halts-schedule
+        description: "Record the failure on the `ReportRequest` in Failed status and, if triggered by a `ReportSchedule`, transition that schedule to `error` status."
+      - name: cancelReportRequest
+        actor: Requester
+        preserves:
+          - only-requester-or-service-admin-may-cancel
+          - cancelled-request-cannot-complete
+        description: "Transition a non-cancelled `ReportRequest` to Cancelled (including dismissing an already Done request in the UI)."
+      - name: signDownloadURL
+        actor: Requester
+        preserves:
+          - only-requester-or-service-admin-may-download
+        description: "Generate a 5-minute V4 `SignedDownloadURL` for `objectName` in `ephemeral.khanacademy.org`."
+    relationships:
+      - entity: ReportConfig
+        cardinality: "1:1"
+        ownership: owned
+        note: "The immutable filter configuration stored in the same Datastore transaction under the same UUID key and sharing `expiresAt`."
+      - entity: identity.KhanAccount
+        cardinality: "n:1"
+        role: "`Requester`"
+        note: "The user account that requested the report and is authorised to download or cancel it."
+      - entity: partnerships.District
+        cardinality: "n:n"
+        note: "The partnership districts in scope for the report."
+      - entity: partnerships.School
+        cardinality: "n:n"
+        note: "The schools in scope for the report after intersecting `childIds` with the `Requester`'s `AdministeredChild` set."
+    invariants:
+      - id: requester-must-match-caller-or-service-admin
+        statement: >-
+          A `ReportRequest` or `ReportSchedule` may only be created on behalf of
+          a `Requester` when the authenticated caller is that `Requester` or a
+          `ServiceAdmin`.
+      - id: request-and-config-stored-atomically
+        statement: >-
+          Every `ReportRequest` and `ReportSchedule` is written in a single
+          Datastore transaction with its owned `ReportConfig` using the owner's
+          UUID as the `ReportConfig` key name.
+      - id: request-expires-after-two-years
+        statement: >-
+          A `ReportRequest` sets `expiresAt` to 2 years after `createdAt`, and
+          its owned `ReportConfig` inherits that exact `expiresAt` timestamp.
+      - id: no-duplicate-in-flight-on-demand-request
+        statement: >-
+          A `Requester` may not create a new on-demand `ReportRequest`
+          (`scheduleId` absent) while another on-demand `ReportRequest` for the
+          same `Requester`, `partnershipId` and `reportType` is in Pending or
+          Running status with matching `UserIntentFields` on its `ReportConfig`.
+      - id: claim-only-from-pending-or-failed
+        statement: >-
+          A `ReportWorker` may only claim a `ReportRequest` whose status is
+          Pending or Failed; a request that is already Running, Done or
+          Cancelled is skipped.
+      - id: scope-intersected-with-administered-children
+        statement: >-
+          When executing a `ReportRequest`, the `ReportWorker` queries the
+          `Requester`'s `AdministeredChild` nodes under `selectedNodeId` and
+          intersects them with `childIds` (defaulting to all administered
+          children when `childIds` is empty); if the `SelectedNode` has no
+          administered children or none of the requested `childIds` are
+          administered by the `Requester`, the request fails immediately without
+          retry.
+      - id: cancelled-request-cannot-complete
+        statement: >-
+          A `ReportRequest` in Cancelled status cannot transition to Done, even
+          if a `ReportWorker` finishes uploading its CSV.
+      - id: blob-expires-after-seven-days
+        statement: >-
+          When a `ReportRequest` completes, its Cloud Storage CSV object is
+          given a `blobExpiresAt` timestamp 7 days after completion.
+      - id: only-requester-or-service-admin-may-cancel
+        statement: >-
+          Only the original `Requester` (`kaid`) or a `ServiceAdmin` may cancel
+          a `ReportRequest`.
+      - id: only-requester-or-service-admin-may-download
+        statement: >-
+          Only the original `Requester` (`kaid`) or a `ServiceAdmin` may obtain
+          a `SignedDownloadURL` for a `ReportRequest`'s Cloud Storage object.
+      - id: history-excludes-scheduled-and-deleted-node-requests
+        statement: >-
+          User-facing report history queries return only on-demand
+          `ReportRequest` records (`scheduleId` absent) whose `SelectedNode`
+          (`partnerships.District` or `partnerships.MetaDistrict`) has not been
+          deleted.
+
+  ReportSchedule:
+    definition: >-
+      A recurring schedule for generating administrative CSV exports (and
+      optional `BigQueryExport` rows), stored as an
+      EphemeralRecordEventSchedule Datastore entity. It owns a permanent,
+      non-expiring `ReportConfig` template (`duration` in days rather than fixed
+      dates) and is polled every 20 minutes by the `ReportScheduler`, which
+      spawns a new `ReportRequest` and a cloned `ReportConfig` for each due run.
+    attributes:
+      - name: id
+        type: string
+        description: "UUID (`Key.Name`) shared with its owned template `ReportConfig`."
+      - name: name
+        type: string
+      - name: kaid
+        type: string
+        description: "The `identity.KhanAccount` ID of the `Requester` whose permissions govern every triggered run."
+      - name: partnershipId
+        type: string
+      - name: reportType
+        type: ReportType
+      - name: cronSchedule
+        type: string
+        description: "Five-field cron expression evaluated in UTC."
+      - name: status
+        type: ScheduleStatus
+      - name: failureReason
+        type: string
+        description: "Set when `status` transitions to `error`."
+      - name: writeToBigQuery
+        type: boolean
+        description: "When true, each triggered `ReportRequest` streams its rows and metadata to BigQuery in addition to uploading a CSV to Cloud Storage."
+      - name: notifyByEmail
+        type: boolean
+      - name: createdAt
+        type: timestamp
+      - name: runAt
+        type: timestamp
+        description: "Next scheduled execution timestamp in UTC."
+      - name: lastRunStartedAt
+        type: timestamp
+      - name: lastRunCompletedAt
+        type: timestamp
+      - name: lastRunDuration
+        type: integer
+      - name: currentRunningEphemeralRecordEventId
+        type: string
+      - name: lastSuccessfulEphemeralRecordEventId
+        type: string
+    actions:
+      - name: scheduleCSVExport
+        actor: Requester
+        preserves:
+          - requester-must-match-caller-or-service-admin
+          - request-and-config-stored-atomically
+          - schedule-config-never-expires
+        description: "Validate the 5-field `cronSchedule` and `ReportConfig` template, and atomically store the `ReportSchedule` in `created` status with its `ReportConfig`."
+      - name: validateCreatedSchedule
+        actor: ReportScheduler
+        preserves:
+          - schedule-minimum-interval-enforced
+        description: "Check each `created` schedule's `cronSchedule`; if valid and at least 24 hours between runs, transition to `active` with `runAt` set to the next fire time after `createdAt`, otherwise transition to `error`."
+      - name: triggerScheduledRun
+        actor: ReportScheduler
+        preserves:
+          - triggered-run-clones-config-for-date-window
+        description: "For a due `active` schedule (`runAt <= asOf`), transactionally create a Pending `ReportRequest` and cloned `ReportConfig` for the `[endDate - duration, endDate]` window, advance `runAt`, set `currentRunningEphemeralRecordEventId`, and publish to Pub/Sub."
+    relationships:
+      - entity: ReportConfig
+        cardinality: "1:1"
+        ownership: owned
+        note: "The template filter configuration keyed by the schedule's UUID, with a zero `expiresAt` so it never expires."
+      - entity: ReportRequest
+        cardinality: "1:n"
+        note: "The individual `ReportRequest` executions spawned by this schedule (`scheduleId`)."
+      - entity: identity.KhanAccount
+        cardinality: "n:1"
+        role: "`Requester`"
+        note: "The user account that owns the schedule."
+      - entity: partnerships.District
+        cardinality: "n:1"
+        note: "The partnership district associated with the schedule."
+    invariants:
+      - id: schedule-config-never-expires
+        statement: >-
+          A `ReportSchedule` never expires, and the template `ReportConfig` it
+          owns has a zero `expiresAt` timestamp so Datastore TTL never deletes
+          it.
+      - id: schedule-minimum-interval-enforced
+        statement: >-
+          When the `ReportScheduler` processes a `ReportSchedule` in `created`
+          status, if its `cronSchedule` cannot be parsed or the interval between
+          consecutive runs is less than 24 hours, the schedule transitions to
+          `error` status with a `failureReason` instead of `active`.
+      - id: triggered-run-clones-config-for-date-window
+        statement: >-
+          When the `ReportScheduler` triggers a due `active` `ReportSchedule`,
+          it creates a new `ReportRequest` (`scheduleId` set to the schedule's
+          ID) and a cloned `ReportConfig` whose `endDate` is the UTC midnight of
+          the schedule's `runAt` date and whose `startDate` is `endDate` minus
+          the template config's `duration`, and advances `runAt` to the next
+          cron occurrence after `asOf` in the same transaction.
+      - id: scheduled-run-updates-schedule-on-completion
+        statement: >-
+          When a `ReportRequest` triggered by a `ReportSchedule` completes, the
+          `ReportWorker` clears `currentRunningEphemeralRecordEventId` and
+          records `lastSuccessfulEphemeralRecordEventId`, `lastRunCompletedAt`
+          and `lastRunDuration` on the `ReportSchedule`; if `writeToBigQuery` is
+          true and the `reportType` supports `BigQueryExport` (`KHANMIGO_USAGE`,
+          `OVERALL_DI2`, `MAP_DI2`, `COURSE_CHALLENGE_SKILLS`, or
+          `KAD_SKILLS_PROGRESS`), it also streams the report rows and a
+          `districts_scheduled_reports` metadata row to BigQuery.
+      - id: failed-scheduled-run-halts-schedule
+        statement: >-
+          When a `ReportRequest` triggered by a `ReportSchedule` fails, the
+          `ReportWorker` transitions the `ReportSchedule` to `error` status with
+          a `failureReason`, preventing further scheduled runs until manual
+          intervention.
+
+  ReportConfig:
+    definition: >-
+      The immutable filter parameters for a `ReportRequest` or `ReportSchedule`,
+      persisted in one of the eight DistrictReportConfig* Datastore kinds
+      determined by `reportType`. It combines shared base parameters
+      (`selectedNodeId`, `childIds`, date window or `duration`, `rollupType`,
+      `kaLocale`, `countryCode`) with the filter fields specific to its
+      `reportType`.
+    attributes:
+      - name: id
+        type: string
+        description: "UUID (`Key.Name`), always identical to its owning `ReportRequest` or `ReportSchedule` ID."
+      - name: configKind
+        type: ConfigKind
+        derived: true
+        derivation: "Mapped from `reportType` via `configKindForReportType`."
+      - name: selectedNodeId
+        type: string
+        description: "ID of the root `partnerships.District` or `partnerships.MetaDistrict` (`SelectedNode`)."
+      - name: childIds
+        type: string
+        description: "Optional list of child `partnerships.MetaDistrict`, `partnerships.District` or `partnerships.School` IDs to include; empty means all `AdministeredChild` nodes."
+      - name: reportType
+        type: ReportType
+      - name: rollupType
+        type: Granularity
+        description: "Aggregation level (STUDENT, CLASSROOM, TEACHER, GRADE, or SCHOOL)."
+      - name: startDate
+        type: timestamp
+      - name: endDate
+        type: timestamp
+      - name: duration
+        type: integer
+        description: "Lookback window in days used by a `ReportSchedule` template to compute `startDate` and `endDate` on each triggered run."
+      - name: expiresAt
+        type: timestamp
+        description: "Copied from the owning `ReportRequest` (2 years) or zero for a `ReportSchedule`."
+      - name: grades
+        type: string
+      - name: courseIds
+        type: string
+      - name: courseSiss
+        type: string
+      - name: teacherKaids
+        type: string
+      - name: groupBy
+        type: string
+      - name: combineByCourse
+        type: boolean
+      - name: includeKhanmigoUsage
+        type: boolean
+      - name: onlyTeacherCourses
+        type: boolean
+      - name: domainId
+        type: string
+      - name: testType
+        type: string
+      - name: strandKey
+        type: string
+      - name: bands
+        type: string
+      - name: includeUnits
+        type: boolean
+      - name: assessmentSeriesId
+        type: string
+      - name: schoolYearId
+        type: string
+      - name: usesStagingDb
+        type: boolean
+    invariants:
+      - id: report-type-selects-config-kind
+        statement: >-
+          Every `ReportConfig` is stored in the Datastore kind corresponding to
+          its `reportType` (`MASTERY_STUDENT` and `MASTERY_CLASS` share
+          DistrictReportConfigMastery; each of the other seven `reportType`
+          values has its own dedicated Datastore kind), and a `ReportConfig` may
+          only be attached to a `ReportRequest` or `ReportSchedule` with the
+          same `reportType`.
+      - id: rollup-type-supported-by-report-type
+        statement: >-
+          A `ReportConfig` may only use a non-student `rollupType` (CLASSROOM,
+          TEACHER, GRADE, or SCHOOL) when `admin-reports` registers a rollup
+          variant for its `reportType`; `ASSESSMENT_PERFORMANCE` only supports
+          student granularity.
+      - id: report-type-specific-required-filters
+        statement: >-
+          A `ReportConfig` for `KAD_SKILLS_PROGRESS` requires a non-empty
+          `courseIds` list; a `ReportConfig` for `MAP_SKILLS_PROGRESS` requires
+          non-empty `bands` whenever `strandKey` is set (and both must belong to
+          the district's configured test catalog); and a `ReportConfig` for
+          `ASSESSMENT_PERFORMANCE` requires both `assessmentSeriesId` and
+          `schoolYearId`.
+
+  DistrictGoal:
+    definition: >-
+      A district's high-level instructional focus (`goal` table) and its
+      measurable progress thresholds (`target` and `target_history` tables) in
+      the `progress-reports` database, evaluated across the district's
+      `SchoolYearWindow`. It governs the target comparisons shown on district
+      and school progress dashboards and is audited whenever an `Admin` adds,
+      edits or deletes a target.
+    attributes:
+      - name: districtId
+        type: string
+      - name: goalType
+        type: DistrictGoalType
+      - name: targetType
+        type: TargetType
+      - name: courseId
+        type: string
+        description: "Required when `targetType` is `COURSE_MASTERY`; empty for other target types."
+      - name: percentage
+        type: integer
+      - name: numPerWeek
+        type: integer
+      - name: domains
+        type: string
+      - name: grades
+        type: string
+      - name: targetStatus
+        type: TargetStatus
+        derived: true
+        derivation: "Computed by comparing `math.Round(actual)` against `percentage` or `numPerWeek` (`BELOW_TARGET`, `ON_TARGET`, `ABOVE_TARGET`)."
+    actions:
+      - name: saveDistrictGoalAndTargets
+        actor: Admin
+        preserves:
+          - course-mastery-target-requires-course-id
+          - target-changes-recorded-in-history
+          - targets-filtered-by-rostered-grades
+        description: "Set or update the district's `goalType` and its `targetType` thresholds, deleting omitted `COURSE_MASTERY` targets when a new course-mastery list is submitted and recording every field change in `target_history`."
+      - name: deleteDistrictGoal
+        actor: Admin
+        preserves:
+          - deleting-goal-deletes-all-targets-and-logs-history
+        description: "Transactionally delete the district's `goal` row and all of its `target` rows, recording deletion entries in `target_history`."
+    relationships:
+      - entity: partnerships.District
+        cardinality: "n:1"
+        note: "The partnership district whose progress dashboards use this goal and its targets."
+    invariants:
+      - id: course-mastery-target-requires-course-id
+        statement: >-
+          A `DistrictGoal` target of type `COURSE_MASTERY` is keyed by a
+          non-empty `courseId`, whereas every other `targetType` has at most one
+          target per `partnerships.District`.
+      - id: target-changes-recorded-in-history
+        statement: >-
+          Every addition, modification or deletion of a `DistrictGoal` target
+          field (percentage, weekly number, `GOAL_DOMAINS`, `GRADE_LEVELS`)
+          writes an audit entry in `target_history` with the acting `kaid`,
+          timestamp, old value and new value.
+      - id: deleting-goal-deletes-all-targets-and-logs-history
+        statement: >-
+          Deleting a `DistrictGoal` transactionally deletes all of the
+          district's targets and writes deletion audit entries for each removed
+          target in `target_history`.
+      - id: targets-filtered-by-rostered-grades
+        statement: >-
+          When viewing a `DistrictGoal`'s targets for a set of schools, any
+          target restricted to specific `grades` is included only if at least
+          one of those grades appears in the rostered student grades
+          (`window_roster`) for those schools.
+
+  ApprovedCourseMapping:
+    definition: >-
+      An admin-approved mapping from one or more student-information-system
+      course names (`course_sis`) in a `partnerships.District` to a Khan Academy
+      course (`courseId`) and its per-unit mastery due dates (`unit_due_date`),
+      stored in `course_sis_approved` and `unit_due_date` in the
+      `progress-reports` database to drive unit mastery goals (UMGs) and course
+      mastery reporting.
+    attributes:
+      - name: districtId
+        type: string
+      - name: domainId
+        type: string
+      - name: courseId
+        type: string
+      - name: courseSisNames
+        type: string
+        description: "One or more SIS course names (`course_sis` values populated by rostering) mapped to `courseId`."
+      - name: unitDueDates
+        type: string
+        description: "Map of Khan Academy unit IDs to target completion timestamps for the approved course."
+      - name: approvedAt
+        type: timestamp
+    actions:
+      - name: approveCourseSISGroups
+        actor: Admin
+        preserves:
+          - removing-approved-course-deletes-unit-due-dates
+          - unchanged-course-mapping-preserves-approved-at
+        description: "Transactionally reconcile the district's approved SIS course groups and unit due dates for a subject domain."
+    relationships:
+      - entity: partnerships.District
+        cardinality: "n:1"
+        note: "The district whose SIS courses (`course_sis`) are mapped to a Khan Academy course."
+    invariants:
+      - id: removing-approved-course-deletes-unit-due-dates
+        statement: >-
+          When an `ApprovedCourseMapping` for a `courseId` has all of its
+          `courseSisNames` removed, both the `course_sis_approved` rows and all
+          associated `unit_due_date` rows for that course are deleted in the
+          same transaction; when only a subset of `courseSisNames` is removed,
+          the remaining approvals and the course's `unit_due_date` rows are
+          preserved.
+      - id: unchanged-course-mapping-preserves-approved-at
+        statement: >-
+          Re-submitting an `ApprovedCourseMapping` whose `courseSisNames` and
+          `unitDueDates` match the existing stored rows leaves `approvedAt`
+          unchanged, and adding new `courseSisNames` without changing
+          `unitDueDates` inserts only the new names without updating
+          `approvedAt` on existing rows.
+
+  RollupJobLock:
+    definition: >-
+      A mutex record in Datastore (RollupLock, keyed by SQL script filename such
+      as `rollup.sql`) owned by `progress-reports` and monitored by
+      `districts-jobs/lockwatch`. It prevents concurrent runs of the 10-minute
+      SQL rollup job from double-counting or dropping student learning time and
+      mastery events.
+    attributes:
+      - name: fileName
+        type: string
+        description: "The SQL rollup script name (`Key.Name`, e.g. `rollup.sql`)."
+      - name: lockedAt
+        type: timestamp
+        description: "Non-null while a `RollupWorker` holds the lock; cleared to null when the rollup finishes."
+      - name: modificationTimestamp
+        type: timestamp
+    actions:
+      - name: acquireRollupLock
+        actor: RollupWorker
+        preserves:
+          - rollup-lock-prevents-concurrent-execution
+        description: "Transactionally set `lockedAt` to the current timestamp if `lockedAt` is currently null."
+      - name: releaseRollupLock
+        actor: RollupWorker
+        preserves:
+          - rollup-lock-prevents-concurrent-execution
+        description: "Clear `lockedAt` to null when the SQL rollup completes or receives a shutdown signal."
+    invariants:
+      - id: rollup-lock-prevents-concurrent-execution
+        statement: >-
+          A `RollupWorker` may only start executing a rollup SQL script after
+          transactionally setting `lockedAt` on its `RollupJobLock` when
+          `lockedAt` is null; if `lockedAt` is already set, the second run
+          aborts rather than running concurrently.
+
+invariants:
+  - id: district-downgrade-purges-reporting-data
+    statement: >-
+      When a `partnerships.District` is downgraded and its reporting data is
+      purged (`deleteAllDistrictData`), its rows across the reporting database —
+      including `DistrictGoal`, targets and target history,
+      `ApprovedCourseMapping`, `SchoolYearWindow` tables (`window_roster`,
+      `current_district_year`), `khanmigo_roster`, `user_district_info`,
+      `classroom_district_info`, and the daily, weekly and precached rollup
+      tables — are deleted in a single Postgres transaction.
+
+scenarios:
+  - name: On-demand CSV report request, execution and signed download
+    actors:
+      - Requester
+      - ReportWorker
+      - partnerships.District
+      - partnerships.School
+    steps:
+      - "A district `Requester` calls `requestCSVExport` for their `partnerships.District` with `reportType` `OVERALL_DI2` and school-level `rollupType`."
+      - "Webapp `districts/reporting` verifies that the caller is the `Requester`, confirms no matching on-demand `ReportRequest` is already Pending or Running on `UserIntentFields`, and transactionally writes a Pending `ReportRequest` and a DistrictReportConfigOverall `ReportConfig` expiring in 2 years."
+      - "Webapp publishes the `ReportRequest` ID to `district_create_report_ephemeral_record_event`, and a `ReportWorker` in `districts-jobs/admin-reports` claims the `ReportRequest`, transitioning it to Running and incrementing `attemptNumber`."
+      - "The `ReportWorker` resolves the `Requester`'s `AdministeredChild` `partnerships.School` nodes under `selectedNodeId`, queries the `progress-reports` database and `districts` Datastore kinds, writes the CSV to `ephemeral.khanacademy.org`, and calls `setAdminReportComplete` to mark the `ReportRequest` Done with a 7-day `blobExpiresAt`."
+      - "The `Requester` calls `signURLForReport` to obtain a 5-minute `SignedDownloadURL` and downloads the CSV, then dismisses the banner by calling `cancelReportRequest`."
+    invariants_touched:
+      - requester-must-match-caller-or-service-admin
+      - request-and-config-stored-atomically
+      - request-expires-after-two-years
+      - no-duplicate-in-flight-on-demand-request
+      - report-type-selects-config-kind
+      - rollup-type-supported-by-report-type
+      - claim-only-from-pending-or-failed
+      - scope-intersected-with-administered-children
+      - blob-expires-after-seven-days
+      - only-requester-or-service-admin-may-download
+      - only-requester-or-service-admin-may-cancel
+      - history-excludes-scheduled-and-deleted-node-requests
+
+  - name: Recurring report schedule validation, triggering and BigQuery export
+    actors:
+      - Requester
+      - ReportScheduler
+      - ReportWorker
+    steps:
+      - "A `Requester` calls `scheduleCSVExport` with a daily `cronSchedule`, a 7-day `duration`, `reportType` `KHANMIGO_USAGE`, and `writeToBigQuery` set to true."
+      - "Webapp transactionally creates a `ReportSchedule` in `created` status and a non-expiring DistrictReportConfigKhanmigo `ReportConfig`."
+      - "On its next 20-minute tick, the `ReportScheduler` validates that the cron interval is at least 24 hours and transitions the `ReportSchedule` to `active` with its initial `runAt` timestamp."
+      - "When `runAt` arrives, the `ReportScheduler` transactionally spawns a Pending `ReportRequest` (`scheduleId` set) and a cloned `ReportConfig` covering the `[endDate - 7 days, endDate]` window, advances `runAt`, and publishes to Pub/Sub."
+      - "The `ReportWorker` executes the report, uploads the CSV to Cloud Storage, streams the `BigQueryExport` rows and `districts_scheduled_reports` metadata to BigQuery, and marks the `ReportRequest` Done, updating `lastSuccessfulEphemeralRecordEventId` on the `ReportSchedule`."
+      - "If a later scheduled `ReportRequest` fails with an unrecoverable error, the `ReportWorker` marks that `ReportRequest` Failed and transitions the `ReportSchedule` to `error` status."
+    invariants_touched:
+      - request-and-config-stored-atomically
+      - schedule-config-never-expires
+      - schedule-minimum-interval-enforced
+      - triggered-run-clones-config-for-date-window
+      - scheduled-run-updates-schedule-on-completion
+      - failed-scheduled-run-halts-schedule
+      - cancelled-request-cannot-complete
+
+  - name: District goals, approved SIS course mappings, rollups and district purge
+    actors:
+      - Admin
+      - RollupWorker
+      - partnerships.District
+    steps:
+      - "An `Admin` of a `partnerships.District` configures a `DistrictGoal` of type `FILLING_GAPS` with a `COURSE_MASTERY` target for Algebra 1, which writes the target rows and logs addition entries in `target_history`."
+      - "The `Admin` approves SIS course mappings in `ApprovedCourseMapping`, linking the district's `course_sis` entries to Khan Academy courses and setting `unit_due_date` rows."
+      - "Every 10 minutes, the `RollupWorker` acquires the `RollupJobLock` for `rollup.sql`, aggregates new learning-time and mastery events into the district's rollup tables across its `SchoolYearWindow`, and releases the `RollupJobLock`."
+      - "When the `partnerships.District` is later downgraded and purged, `deleteAllDistrictData` deletes its `DistrictGoal`, `ApprovedCourseMapping`, roster projections and rollup rows in a single transaction."
+    invariants_touched:
+      - course-mastery-target-requires-course-id
+      - target-changes-recorded-in-history
+      - deleting-goal-deletes-all-targets-and-logs-history
+      - targets-filtered-by-rostered-grades
+      - removing-approved-course-deletes-unit-due-dates
+      - unchanged-course-mapping-preserves-approved-at
+      - rollup-lock-prevents-concurrent-execution
+      - district-downgrade-purges-reporting-data
+      - report-type-specific-required-filters

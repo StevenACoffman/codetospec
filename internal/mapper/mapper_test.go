@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,6 +19,13 @@ import (
 const (
 	chunkPath = "app/X.php"
 	langPHP   = "php"
+)
+
+// The entity and endpoint ids these tests allow.
+const (
+	invoices = "entity.invoices"
+	users    = "entity.users"
+	activate = "endpoint.post-api-activate"
 )
 
 // chatFunc adapts a function to the llm.Chatter interface.
@@ -48,8 +56,8 @@ func newMapper(t *testing.T, chat llm.Chatter) *mapper.Mapper {
 		Lang:         "fr",
 		Workers:      2,
 		OutDir:       t.TempDir(),
-		Entities:     []string{"entity.invoices"},
-		EndpointsFor: func(string) []string { return []string{"endpoint.post-api-activate"} },
+		Entities:     []string{invoices},
+		EndpointsFor: func(string) []string { return []string{activate} },
 	}
 }
 
@@ -475,6 +483,108 @@ func TestMapCacheReuseTakesCurrentDomain(t *testing.T) {
 	}
 	if outputs[0].Domain != "elsewhere" {
 		t.Fatalf("cached output domain = %q, want the chunk's current domain", outputs[0].Domain)
+	}
+}
+
+func TestKeepAllowed(t *testing.T) {
+	allowed := &mapper.Allowed{
+		Entities:  []string{invoices, users},
+		Endpoints: []string{activate},
+		Actors:    mapper.Actors{Names: []string{planner}},
+	}
+	cases := map[string]struct {
+		system, wantSystem       string
+		entities, wantEntities   []string
+		endpoints, wantEndpoints []string
+		wantStale                mapper.Stale
+	}{
+		"all allowed": {
+			system: planner, wantSystem: planner,
+			entities: []string{invoices}, wantEntities: []string{invoices},
+			endpoints: []string{activate}, wantEndpoints: []string{activate},
+		},
+		"no labels": {},
+		"deleted entity": {
+			entities:     []string{"entity.uniqueusername", users},
+			wantEntities: []string{users},
+			wantStale:    mapper.Stale{Labels: 1},
+		},
+		"deleted endpoint": {
+			endpoints:     []string{"endpoint.get-old"},
+			wantEndpoints: []string{},
+			wantStale:     mapper.Stale{Labels: 1},
+		},
+		"unlisted actor": {
+			system:    "le minuteur",
+			wantStale: mapper.Stale{Actors: 1},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			in := mapper.Labels{
+				EARS: &ears.Components{
+					System: tc.system,
+					Shall:  []ears.Response{{Text: "y", Action: "y"}},
+				},
+				Nature:    "business",
+				Entities:  slices.Clone(tc.entities),
+				Endpoints: slices.Clone(tc.endpoints),
+			}
+			before := mapper.Labels{
+				Entities:  slices.Clone(in.Entities),
+				Endpoints: slices.Clone(in.Endpoints),
+			}
+
+			got, stale := mapper.KeepAllowed(&in, allowed)
+			if got.EARS.System != tc.wantSystem ||
+				!slices.Equal(got.Entities, tc.wantEntities) ||
+				!slices.Equal(got.Endpoints, tc.wantEndpoints) ||
+				(got.Endpoints == nil) != (tc.wantEndpoints == nil) ||
+				got.Nature != in.Nature || stale != tc.wantStale {
+				t.Fatalf("KeepAllowed = %q %v %v %+v (nature %q), want %q %v %v %+v",
+					got.EARS.System, got.Entities, got.Endpoints, stale, got.Nature,
+					tc.wantSystem, tc.wantEntities, tc.wantEndpoints, tc.wantStale)
+			}
+			if !slices.Equal(in.Entities, before.Entities) ||
+				!slices.Equal(in.Endpoints, before.Endpoints) || in.EARS.System != tc.system {
+				t.Fatalf("input changed: %v %v, system %q",
+					in.Entities, in.Endpoints, in.EARS.System)
+			}
+			again, againStale := mapper.KeepAllowed(&got, allowed)
+			if againStale != (mapper.Stale{}) ||
+				!slices.Equal(again.Entities, got.Entities) ||
+				!slices.Equal(again.Endpoints, got.Endpoints) {
+				t.Fatalf("second KeepAllowed changed %+v: %v %v",
+					againStale, again.Entities, again.Endpoints)
+			}
+		})
+	}
+}
+
+func TestMapCacheKeepsAllowedLabels(t *testing.T) {
+	m := newMapper(t, chatFunc(func(context.Context, []llm.Message) (string, llm.Usage, error) {
+		return strings.ReplaceAll(validMapReply, `"endpoints": []`,
+			`"endpoints": ["endpoint.post-api-activate"]`), llm.Usage{}, nil
+	}))
+	if _, err := m.Run(context.Background(), []sitter.Chunk{testChunk()}); err != nil {
+		t.Fatalf("first Run: %v", err)
+	}
+
+	// The entity and the endpoint were deleted from the code: the lists,
+	// outside the cache key, no longer hold them.
+	m.LLM = chatFunc(func(context.Context, []llm.Message) (string, llm.Usage, error) {
+		t.Fatal("a shorter list alone must not re-map the chunk")
+		return "", llm.Usage{}, nil
+	})
+	m.Entities = nil
+	m.EndpointsFor = func(string) []string { return nil }
+	outputs, err := m.Run(context.Background(), []sitter.Chunk{testChunk()})
+	if err != nil {
+		t.Fatalf("second Run: %v", err)
+	}
+	if rule := outputs[0].Rules[0]; len(rule.Entities) != 0 || len(rule.Endpoints) != 0 {
+		t.Fatalf("cached rule keeps entities %v, endpoints %v; want none",
+			rule.Entities, rule.Endpoints)
 	}
 }
 

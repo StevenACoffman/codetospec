@@ -439,6 +439,32 @@ func TestReduceResumeSkipsCachedDomains(t *testing.T) {
 	}
 }
 
+func TestReduceCacheKeepsAllowedLabels(t *testing.T) {
+	r := newReducer(t, chatFunc(func(context.Context, []llm.Message) (string, llm.Usage, error) {
+		return strings.ReplaceAll(validReduceReply, `"endpoints": []`,
+			`"endpoints": ["endpoint.post-api-activate"]`), llm.Usage{}, nil
+	}))
+	if _, err := r.Run(context.Background(), candidates()); err != nil {
+		t.Fatalf("first Run: %v", err)
+	}
+
+	// The entity and the endpoint were deleted from the code: the lists,
+	// outside the candidates hash, no longer hold them.
+	r.LLM = chatFunc(func(context.Context, []llm.Message) (string, llm.Usage, error) {
+		t.Fatal("a shorter list alone must not re-reduce the domain")
+		return "", llm.Usage{}, nil
+	})
+	r.Entities, r.Endpoints = nil, nil
+	outputs, err := r.Run(context.Background(), candidates())
+	if err != nil {
+		t.Fatalf("second Run: %v", err)
+	}
+	if rule := outputs[0].Rules[0]; len(rule.Entities) != 0 || len(rule.Endpoints) != 0 {
+		t.Fatalf("cached rule keeps entities %v, endpoints %v; want none",
+			rule.Entities, rule.Endpoints)
+	}
+}
+
 func TestReduceCacheKeyedByModelAndPrompt(t *testing.T) {
 	cases := map[string]struct {
 		change    func(r *reducer.Reducer)

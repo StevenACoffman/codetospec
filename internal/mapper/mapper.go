@@ -172,11 +172,11 @@ type Mapper struct {
 	Lang     string // "fr" | "en"
 	Workers  int
 	OutDir   string   // <out>/.codetospec/map
-	Entities []string // allowed entity ids, sorted
+	Entities []string // allowed entity ids, sorted; outside the prompt key
 	// Actors are the actors a rule may name (config actors); none leaves
-	// every rule to "the system". Like Entities, outside the prompt key: a
-	// cached rule naming an actor no longer listed falls back to "the
-	// system" (ListedActors).
+	// every rule to "the system". Like Entities and EndpointsFor, outside
+	// the prompt key: a cached rule keeps only what they still allow
+	// (KeepAllowed).
 	Actors       Actors
 	EndpointsFor func(path string) []string
 	// VocabularyFor returns the condition variables offered to a chunk of
@@ -275,10 +275,12 @@ func (m *Mapper) mapChunk(ctx context.Context, chunk *sitter.Chunk) (Output, llm
 			// the current one so a domain change regroups cached outputs
 			// instead of silently keeping the old grouping.
 			cached.Domain = chunk.Domain
-			rules, unlisted := ListedActors(cached.Rules, &m.Actors)
-			if unlisted > 0 {
-				m.Log.InfoContext(ctx, "cached rules name actors no longer listed; "+
-					"they now state the system", "chunk", chunk.ID, "rules", unlisted)
+			lists := m.labelLists(chunk)
+			rules, stale := keepAllowed(cached.Rules, &lists)
+			if stale != (Stale{}) {
+				m.Log.InfoContext(ctx, "cached rules name labels no longer allowed; "+
+					"unlisted actors now state the system, other ids are dropped",
+					"chunk", chunk.ID, "actors", stale.Actors, "labels", stale.Labels)
 			}
 			cached.Rules = WithText(rules, m.Lang)
 			return m.regroundCached(ctx, &cached, chunk, sections, outPath)
@@ -341,15 +343,21 @@ func (m *Mapper) mapChunk(ctx context.Context, chunk *sitter.Chunk) (Output, llm
 // allowed is what a chunk's rules may name: entities, the chunk's
 // endpoints, actors and condition variables.
 func (m *Mapper) allowed(chunk *sitter.Chunk) Allowed {
-	var terms []vocabulary.Term
+	a := m.labelLists(chunk)
 	if m.VocabularyFor != nil {
-		terms = m.VocabularyFor(chunk.Path, chunk.Content)
+		a.Terms = m.VocabularyFor(chunk.Path, chunk.Content)
 	}
+	return a
+}
+
+// labelLists is what a rule of chunk may label itself with: entities,
+// the endpoints of its file, actors; without the vocabulary terms, which
+// only the prompt reads.
+func (m *Mapper) labelLists(chunk *sitter.Chunk) Allowed {
 	return Allowed{
 		Entities:  m.Entities,
 		Endpoints: m.EndpointsFor(chunk.Path),
 		Actors:    m.Actors,
-		Terms:     terms,
 	}
 }
 
@@ -638,18 +646,69 @@ func (a *Actors) Listed(c *ears.Components) (ears.Components, bool) {
 	return out, true
 }
 
-// ListedActors returns rules with each actor as Actors.Listed keeps it,
-// and how many fell back to the system.
-func ListedActors(rules []Rule, actors *Actors) ([]Rule, int) {
-	out := slices.Clone(rules)
-	unlisted := 0
-	for i := range out {
-		var dropped bool
-		if out[i].EARS, dropped = actors.Listed(&out[i].EARS); dropped {
-			unlisted++
+// Stale counts the cached rules a run's lists no longer allow as written.
+type Stale struct {
+	Actors int // rules whose actor is no longer listed: they state the system
+	Labels int // rules that named an entity or endpoint id no longer allowed
+}
+
+// KeepAllowed returns a cached rule's labels as the current lists keep
+// them, and what changed (each count 0 or 1). The lists stay outside the
+// cache keys, so that a new table or endpoint does not re-map every
+// chunk; a rule cached before one was deleted would otherwise carry an
+// edge to a node the graph no longer has.
+//
+// Requires: l.EARS is not nil.
+// Ensures:  the actor is as Actors.Listed keeps it; Entities and Endpoints
+// are the ids of l that a holds, in order, in new slices (l is unchanged);
+// every other field is l's; KeepAllowed of the result changes nothing.
+func KeepAllowed(l *Labels, a *Allowed) (Labels, Stale) {
+	var stale Stale
+	out := *l
+	earsOut, unlisted := a.Actors.Listed(l.EARS)
+	out.EARS = &earsOut
+	if unlisted {
+		stale.Actors = 1
+	}
+	var droppedEntities, droppedEndpoints bool
+	out.Entities, droppedEntities = keepIn(l.Entities, a.Entities)
+	out.Endpoints, droppedEndpoints = keepIn(l.Endpoints, a.Endpoints)
+	if droppedEntities || droppedEndpoints {
+		stale.Labels = 1
+	}
+	return out, stale
+}
+
+// keepIn returns, in a new slice, the ids among allowed, and whether any
+// was dropped; nil stays nil, so an unchanged rule encodes as before.
+func keepIn(ids, allowed []string) ([]string, bool) {
+	if ids == nil {
+		return nil, false
+	}
+	kept := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if slices.Contains(allowed, id) {
+			kept = append(kept, id)
 		}
 	}
-	return out, unlisted
+	return kept, len(kept) < len(ids)
+}
+
+// keepAllowed returns rules with their labels as KeepAllowed keeps them,
+// and the stale counts summed.
+func keepAllowed(rules []Rule, a *Allowed) ([]Rule, Stale) {
+	out := slices.Clone(rules)
+	var total Stale
+	for i := range out {
+		r := &out[i]
+		kept, stale := KeepAllowed(&Labels{
+			EARS: &r.EARS, Entities: r.Entities, Endpoints: r.Endpoints,
+		}, a)
+		r.EARS, r.Entities, r.Endpoints = *kept.EARS, kept.Entities, kept.Endpoints
+		total.Actors += stale.Actors
+		total.Labels += stale.Labels
+	}
+	return out, total
 }
 
 // WithText returns rules with the kind and sentence their components make

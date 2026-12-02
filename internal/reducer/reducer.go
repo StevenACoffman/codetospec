@@ -198,10 +198,13 @@ func (r *Reducer) reduceDomain(
 		case unmarshalErr != nil:
 			r.Log.WarnContext(ctx, "corrupt reduce cache, re-reducing", "path", outPath)
 		case cached.CandidatesHash == hash: // candidates and prompt unchanged
-			rules, unlisted := listedActors(cached.Rules, &r.Actors)
-			if unlisted > 0 {
-				r.Log.InfoContext(ctx, "cached rules name actors no longer listed; "+
-					"they now state the system", "domain", domain, "rules", unlisted)
+			rules, stale := keepAllowed(cached.Rules, &mapper.Allowed{
+				Entities: r.Entities, Endpoints: r.Endpoints, Actors: r.Actors,
+			})
+			if stale != (mapper.Stale{}) {
+				r.Log.InfoContext(ctx, "cached rules name labels no longer allowed; "+
+					"unlisted actors now state the system, other ids are dropped",
+					"domain", domain, "actors", stale.Actors, "labels", stale.Labels)
 			}
 			cached.Rules = withText(rules, r.Lang)
 			return cached, llm.Usage{}, nil
@@ -514,18 +517,22 @@ func validateReduceReply(
 	return payload, nil
 }
 
-// listedActors returns rules with each actor as mapper.Actors.Listed
-// keeps it, and how many fell back to the system, as mapper.ListedActors.
-func listedActors(rules []Rule, actors *mapper.Actors) ([]Rule, int) {
+// keepAllowed returns rules with their labels as mapper.KeepAllowed keeps
+// them, and the stale counts summed. The lists are outside the candidates
+// hash: an LLM-merged rule may name an entity no candidate does.
+func keepAllowed(rules []Rule, a *mapper.Allowed) ([]Rule, mapper.Stale) {
 	out := slices.Clone(rules)
-	unlisted := 0
+	var total mapper.Stale
 	for i := range out {
-		var dropped bool
-		if out[i].EARS, dropped = actors.Listed(&out[i].EARS); dropped {
-			unlisted++
-		}
+		r := &out[i]
+		kept, stale := mapper.KeepAllowed(&mapper.Labels{
+			EARS: &r.EARS, Entities: r.Entities, Endpoints: r.Endpoints,
+		}, a)
+		r.EARS, r.Entities, r.Endpoints = *kept.EARS, kept.Entities, kept.Endpoints
+		total.Actors += stale.Actors
+		total.Labels += stale.Labels
 	}
-	return out, unlisted
+	return out, total
 }
 
 // withText returns rules with the kind and sentence their components make

@@ -880,6 +880,11 @@ repository-specific code in the core: all webapp knowledge lives in
 ## Cache & resume (`<out>/.codetospec/`)
 
 - `map/<chunkID>.json` — name = hash of the chunk content; reused if its `prompt_key` matches. The domain of a cached output is taken from the current chunk (changing the domain strategy regroups without re-mapping).
+  The allowed entities, endpoints and actors are outside the map and
+  reduce keys (a new table would re-map everything): a cached rule keeps
+  only what the run still allows (`mapper.KeepAllowed`; an unlisted
+  actor becomes the system), otherwise a deleted entity left a dangling
+  `touches` edge that verify refused (users remap, 2026-12-02).
 - `reduce/<domain>.json` — reused if the hash of the candidates (`candidates_hash`) matches.
 - `crosscheck/<ruleID>.json` — key = hash (prompt key + rule + cited lines).
 - `acceptance/<ruleID>.json` — key = hash of the model and the whole

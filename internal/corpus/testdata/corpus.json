@@ -5,12 +5,12 @@
       "src": "~/khan/webapp/pkg",
       "out": "~/spec-graphs/pkg",
       "lang": "en",
-      "commit": "c55b04b0090e6d0f2df471bef5f37a8a78b58883",
+      "commit": "64525a8f4f65bdee9f0ee10811ff0e80e16618e2",
       "baseline": {
-        "rules": 1678,
-        "grounded": 312,
+        "rules": 1700,
+        "grounded": 310,
         "ungrounded": 0,
-        "proven": 302,
+        "proven": 293,
         "partial_domains": 0,
         "violations": 0,
         "drifted": 0,
@@ -27,17 +27,17 @@
         "pkg": "~/khan/webapp/pkg"
       },
       "lang": "en",
-      "commit": "c55b04b0090e6d0f2df471bef5f37a8a78b58883",
+      "commit": "64525a8f4f65bdee9f0ee10811ff0e80e16618e2",
       "baseline": {
-        "rules": 1200,
-        "grounded": 257,
-        "ungrounded": 10,
-        "proven": 251,
+        "rules": 1211,
+        "grounded": 248,
+        "ungrounded": 11,
+        "proven": 239,
         "partial_domains": 0,
         "violations": 0,
         "drifted": 0,
         "ears_issues": 0,
-        "nfr_targets": 3,
+        "nfr_targets": 5,
         "condition_mismatches": 35
       }
     },
@@ -49,17 +49,17 @@
         "pkg": "~/khan/webapp/pkg"
       },
       "lang": "en",
-      "commit": "c55b04b0090e6d0f2df471bef5f37a8a78b58883",
+      "commit": "64525a8f4f65bdee9f0ee10811ff0e80e16618e2",
       "baseline": {
-        "rules": 6808,
-        "grounded": 1309,
+        "rules": 6994,
+        "grounded": 1308,
         "ungrounded": 9,
-        "proven": 1258,
+        "proven": 1259,
         "partial_domains": 2,
         "violations": 0,
         "drifted": 0,
         "ears_issues": 0,
-        "nfr_targets": 1,
+        "nfr_targets": 3,
         "condition_mismatches": 164
       }
     },
@@ -71,18 +71,18 @@
         "pkg": "~/khan/webapp/pkg"
       },
       "lang": "en",
-      "commit": "c55b04b0090e6d0f2df471bef5f37a8a78b58883",
+      "commit": "64525a8f4f65bdee9f0ee10811ff0e80e16618e2",
       "baseline": {
-        "rules": 2307,
-        "grounded": 434,
-        "ungrounded": 9,
-        "proven": 427,
+        "rules": 2314,
+        "grounded": 401,
+        "ungrounded": 10,
+        "proven": 389,
         "partial_domains": 0,
         "violations": 0,
         "drifted": 0,
         "ears_issues": 0,
-        "nfr_targets": 1,
-        "condition_mismatches": 102
+        "nfr_targets": 3,
+        "condition_mismatches": 87
       }
     },
     {
@@ -93,18 +93,18 @@
         "pkg": "~/khan/webapp/pkg"
       },
       "lang": "en",
-      "commit": "c55b04b0090e6d0f2df471bef5f37a8a78b58883",
+      "commit": "64525a8f4f65bdee9f0ee10811ff0e80e16618e2",
       "baseline": {
-        "rules": 2637,
-        "grounded": 567,
-        "ungrounded": 7,
-        "proven": 553,
+        "rules": 2673,
+        "grounded": 559,
+        "ungrounded": 8,
+        "proven": 540,
         "partial_domains": 0,
         "violations": 0,
         "drifted": 0,
         "ears_issues": 0,
-        "nfr_targets": 1,
-        "condition_mismatches": 139
+        "nfr_targets": 3,
+        "condition_mismatches": 130
       }
     },
     {
@@ -115,18 +115,18 @@
         "pkg": "~/khan/webapp/pkg"
       },
       "lang": "en",
-      "commit": "c55b04b0090e6d0f2df471bef5f37a8a78b58883",
+      "commit": "64525a8f4f65bdee9f0ee10811ff0e80e16618e2",
       "baseline": {
-        "rules": 3968,
-        "grounded": 714,
-        "ungrounded": 9,
-        "proven": 702,
+        "rules": 4063,
+        "grounded": 682,
+        "ungrounded": 11,
+        "proven": 669,
         "partial_domains": 0,
         "violations": 0,
         "drifted": 0,
         "ears_issues": 0,
-        "nfr_targets": 1,
-        "condition_mismatches": 120
+        "nfr_targets": 3,
+        "condition_mismatches": 110
       }
     },
     {
@@ -137,17 +137,17 @@
         "pkg": "~/khan/webapp/pkg"
       },
       "lang": "en",
-      "commit": "c55b04b0090e6d0f2df471bef5f37a8a78b58883",
+      "commit": "64525a8f4f65bdee9f0ee10811ff0e80e16618e2",
       "baseline": {
-        "rules": 1028,
-        "grounded": 220,
-        "ungrounded": 10,
-        "proven": 214,
+        "rules": 1039,
+        "grounded": 214,
+        "ungrounded": 11,
+        "proven": 204,
         "partial_domains": 0,
         "violations": 0,
         "drifted": 0,
         "ears_issues": 0,
-        "nfr_targets": 6,
+        "nfr_targets": 8,
         "condition_mismatches": 18
       }
     },
@@ -159,18 +159,18 @@
         "pkg": "~/khan/webapp/pkg"
       },
       "lang": "en",
-      "commit": "c55b04b0090e6d0f2df471bef5f37a8a78b58883",
+      "commit": "64525a8f4f65bdee9f0ee10811ff0e80e16618e2",
       "baseline": {
-        "rules": 3083,
-        "grounded": 618,
-        "ungrounded": 12,
-        "proven": 605,
+        "rules": 3178,
+        "grounded": 625,
+        "ungrounded": 13,
+        "proven": 609,
         "partial_domains": 0,
         "violations": 0,
         "drifted": 0,
         "ears_issues": 0,
-        "nfr_targets": 7,
-        "condition_mismatches": 103
+        "nfr_targets": 8,
+        "condition_mismatches": 102
       }
     }
   ]

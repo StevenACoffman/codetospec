@@ -300,6 +300,10 @@ func TestWithActions(t *testing.T) {
 	if obj := ears.WithActions(&parsed, []string{notCreate, noter}).Shall[0].Object(); obj != "la facture" {
 		t.Errorf("Object = %q, want %q", obj, "la facture")
 	}
+	listed := ears.Response{Text: "map x to title, y to z", Action: "map x to title"}
+	if obj := listed.Object(); obj != "y to z" {
+		t.Errorf("Object of an action ending at a comma = %q, want %q", obj, "y to z")
+	}
 }
 
 // TestPatterns: the simple patterns a requirement combines, in clause
@@ -412,6 +416,64 @@ func TestParse(t *testing.T) {
 	}
 }
 
+// notOpening is what Validate says of an action that does not open its
+// response.
+const notOpening = "not the opening words"
+
+// TestValidateAction: a response's action must be its opening words,
+// whole words; a word ends at a space or at the punctuation that lists
+// several responses in one.
+func TestValidateAction(t *testing.T) {
+	cases := map[string]struct {
+		components ears.Components
+		err        string
+	}{
+		"no action": {
+			ears.Components{Shall: says("create an Invoice")}, "ears.shall[0]: action is required",
+		},
+		"action not opening its text": {
+			ears.Components{Shall: []ears.Response{{Text: "create an Invoice", Action: "invoice"}}},
+			notOpening,
+		},
+		"action ending inside a word": {
+			ears.Components{Shall: []ears.Response{{Text: "created it", Action: "create"}}},
+			notOpening,
+		},
+		"action ending at a comma": {
+			ears.Components{Shall: []ears.Response{{
+				Text:   "map the goal to title, the outcome to description",
+				Action: "map the goal to title",
+			}}},
+			"",
+		},
+		"action ending at a colon": {
+			ears.Components{Shall: []ears.Response{{Text: "log: the id", Action: "log"}}},
+			"",
+		},
+		"action ending inside a word before a comma": {
+			ears.Components{Shall: []ears.Response{{Text: "titles, and", Action: "title"}}},
+			notOpening,
+		},
+		"phrasal action": {
+			ears.Components{
+				Shall: []ears.Response{{Text: "log out the user", Action: "log out"}},
+			},
+			"",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			err := ears.Validate(&tc.components)
+			switch {
+			case tc.err == "" && err != nil:
+				t.Errorf("Validate: %v", err)
+			case tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)):
+				t.Errorf("error = %v, want one holding %q", err, tc.err)
+			}
+		})
+	}
+}
+
 // TestNormalizedValidate: the slips a model makes are repaired without a
 // correction round; what cannot be written as one sentence that reads back
 // is named by component.
@@ -444,23 +506,6 @@ func TestNormalizedValidate(t *testing.T) {
 	}{
 		"valid":       {ears.Components{When: "x", Shall: does("y")}, ""},
 		"no response": {ears.Components{When: "x"}, "ears.shall"},
-		"no action": {
-			ears.Components{Shall: says("create an Invoice")}, "ears.shall[0]: action is required",
-		},
-		"action not opening its text": {
-			ears.Components{Shall: []ears.Response{{Text: "create an Invoice", Action: "invoice"}}},
-			"not the opening words",
-		},
-		"action ending inside a word": {
-			ears.Components{Shall: []ears.Response{{Text: "created it", Action: "create"}}},
-			"not the opening words",
-		},
-		"phrasal action": {
-			ears.Components{
-				Shall: []ears.Response{{Text: "log out the user", Action: "log out"}},
-			},
-			"",
-		},
 		"empty clause": {
 			ears.Components{Where: []string{""}, Shall: does("y")},
 			"ears.where: empty",

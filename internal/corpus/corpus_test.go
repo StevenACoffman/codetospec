@@ -7,6 +7,7 @@ import (
 	"github.com/StevenACoffman/codetospec/internal/corpus"
 	"github.com/StevenACoffman/codetospec/internal/drift"
 	"github.com/StevenACoffman/codetospec/internal/graph"
+	"github.com/StevenACoffman/codetospec/internal/questions"
 )
 
 // TestMeasure: each node counts once, in the measure its type and extras
@@ -49,12 +50,27 @@ func TestMeasure(t *testing.T) {
 		},
 	}
 
-	got := corpus.Measure(nodes, 2, drift.Report{Stale: 1, Broken: 1, Affected: 4})
+	// The run's coverage gaps: a generated file is no failure.
+	gap := func(g graph.CoverageGap) questions.Question {
+		return questions.Question{
+			Kind:    questions.KindCoverageGap,
+			Subject: g.Domain,
+			Detail:  g.String(),
+		}
+	}
+	raised := []questions.Question{
+		gap(graph.CoverageGap{Domain: "a", Reason: graph.GapMapFailed, Path: "a.go", Lines: "1-9"}),
+		gap(graph.CoverageGap{Domain: "trace", Reason: graph.GapReduceFailed}),
+		gap(graph.CoverageGap{Domain: "a", Reason: graph.GapGenerated, Path: "gen.go"}),
+		{Kind: questions.KindNFRTarget, Detail: "map-failed but not a gap"},
+	}
+
+	got := corpus.Measure(nodes, raised, 2, drift.Report{Stale: 1, Broken: 1, Affected: 4})
 
 	want := corpus.Measures{
 		Rules: 8, Grounded: 5, Ungrounded: 1, Proven: 2,
 		PartialDomains: 1, Violations: 2, Drifted: 2, EARSIssues: 1,
-		NFRTargets: 1, ConditionMismatches: 1,
+		NFRTargets: 1, ConditionMismatches: 1, MapFailed: 1, ReduceFailed: 1,
 	}
 	if got != want {
 		t.Errorf("Measure = %+v, want %+v", got, want)
@@ -84,6 +100,11 @@ func TestCompare(t *testing.T) {
 			[]string{
 				"verify violations: 1, baseline 0",
 			},
+		},
+		{
+			"a failed reduce",
+			corpus.Measures{Rules: 10, Grounded: 8, Ungrounded: 2, Proven: 6, ReduceFailed: 1},
+			[]string{"failed reduce domains: 1, baseline 0"},
 		},
 		{
 			"more questions",

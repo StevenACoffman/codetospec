@@ -15,6 +15,7 @@ import (
 
 	"github.com/StevenACoffman/codetospec/internal/graph"
 	"github.com/StevenACoffman/codetospec/internal/nfrtarget"
+	"github.com/StevenACoffman/codetospec/internal/priority"
 	"github.com/StevenACoffman/codetospec/internal/questions"
 )
 
@@ -36,6 +37,9 @@ type Prior struct {
 	// Targets are the NFR targets of nfrtarget.File, by rule id: a person's
 	// too.
 	Targets map[string]nfrtarget.Target
+	// Priorities are the tiers of priority.File, by rule id: a person's
+	// too.
+	Priorities map[string]priority.Priority
 }
 
 // Reviewed is a rule file a person owns.
@@ -70,7 +74,16 @@ func LoadPrior(outDir string) (Prior, error) {
 	if err != nil {
 		return Prior{}, err
 	}
-	prior := Prior{Reviewed: map[string]Reviewed{}, Resolutions: resolutions, Targets: nfrTargets}
+	priorities, err := priority.Load(outDir)
+	if err != nil {
+		return Prior{}, err
+	}
+	prior := Prior{
+		Reviewed:    map[string]Reviewed{},
+		Resolutions: resolutions,
+		Targets:     nfrTargets,
+		Priorities:  priorities,
+	}
 	for _, path := range paths {
 		data, readErr := os.ReadFile(filepath.Clean(path))
 		if readErr != nil {

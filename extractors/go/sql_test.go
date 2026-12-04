@@ -11,6 +11,8 @@ import (
 const (
 	assignmentID = "assignment_id"
 	idInt        = "id:int"
+	aID          = "a_id"
+	aIDBigint    = "a_id:bigint"
 )
 
 // replayCase is migrations, applied in order, and the tables they leave.
@@ -64,14 +66,34 @@ ALTER TABLE configs
 				PrimaryKey: []string{"kaid", assignmentID}, Line: 1,
 			}},
 		},
+		"foreign key from ALTER TABLE ADD CONSTRAINT": {
+			files: []string{
+				"CREATE TABLE b (id int, a_id bigint NOT NULL);",
+				"ALTER TABLE b ADD CONSTRAINT b_a_fk FOREIGN KEY (a_id) REFERENCES a(id);",
+			},
+			want: []Table{{
+				Name: "b", Columns: []string{idInt, aIDBigint},
+				References: []Reference{{[]string{aID}, "a", true}}, Line: 1,
+			}},
+		},
+		"foreign key on a column ALTER TABLE adds": {
+			files: []string{
+				"CREATE TABLE b (id int);",
+				"ALTER TABLE b ADD COLUMN a_id bigint REFERENCES a(id);",
+			},
+			want: []Table{{
+				Name: "b", Columns: []string{idInt, aIDBigint},
+				References: []Reference{{[]string{aID}, "a", false}}, Line: 1,
+			}},
+		},
 		"set not null after the fact": {
 			files: []string{
 				"CREATE TABLE b (a_id bigint REFERENCES a);",
 				"ALTER TABLE b ALTER COLUMN a_id SET NOT NULL;",
 			},
 			want: []Table{{
-				Name: "b", Columns: []string{"a_id:bigint"},
-				References: []Reference{{[]string{"a_id"}, "a", true}}, Line: 1,
+				Name: "b", Columns: []string{aIDBigint},
+				References: []Reference{{[]string{aID}, "a", true}}, Line: 1,
 			}},
 		},
 		"dropped column takes its keys": {

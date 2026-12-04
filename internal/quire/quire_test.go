@@ -49,6 +49,7 @@ func TestExport(t *testing.T) {
 			map[string]string{
 				graph.ExtraQualityAttribute: "reliability",
 				graph.ExtraTestedBy:         "billing_test.go#TestRound, billing_test.go#TestTotal",
+				graph.ExtraPriority:         "must",
 			},
 		),
 		rule(

@@ -14,6 +14,7 @@ import (
 	"github.com/StevenACoffman/codetospec/internal/locale"
 	"github.com/StevenACoffman/codetospec/internal/mapper"
 	"github.com/StevenACoffman/codetospec/internal/nfrtarget"
+	"github.com/StevenACoffman/codetospec/internal/priority"
 	"github.com/StevenACoffman/codetospec/internal/quality"
 	"github.com/StevenACoffman/codetospec/internal/render"
 	"github.com/StevenACoffman/codetospec/internal/state"
@@ -23,10 +24,11 @@ import (
 
 // judged is the built graph after judge.
 type judged struct {
-	nodes         []graph.Node
-	tally         crosscheck.Tally
-	reviewedFiles map[string][]byte // the rule files a person owns, kept as they are
-	unusedTargets []string          // targets.yaml ids no non-functional rule takes
+	nodes            []graph.Node
+	tally            crosscheck.Tally
+	reviewedFiles    map[string][]byte // the rule files a person owns, kept as they are
+	unusedTargets    []string          // targets.yaml ids no non-functional rule takes
+	unusedPriorities []string          // priorities.yaml ids no rule takes
 }
 
 // judge runs the passes over the built graph: the LLM crosscheck and
@@ -58,6 +60,7 @@ func (p *pipeline) judge(
 		grounding.Quantities(facts),
 	)
 	nodes, unusedTargets := nfrtarget.Annotate(nodes, prior.Targets)
+	nodes, unusedPriorities := priority.Annotate(nodes, prior.Priorities)
 	// After the stamps: a condition the cited code does not ground is gone,
 	// so no example tests it.
 	if nodes, err = p.acceptance(ctx, nodes, groundingOpts,
@@ -71,7 +74,7 @@ func (p *pipeline) judge(
 	}
 	return judged{
 		nodes: nodes, tally: tally, reviewedFiles: reviewedFiles,
-		unusedTargets: unusedTargets,
+		unusedTargets: unusedTargets, unusedPriorities: unusedPriorities,
 	}, nil
 }
 

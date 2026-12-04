@@ -185,6 +185,12 @@ func (r *Reducer) consolidate(
 // reduceDomain reduces one domain, reusing a cached output when present.
 // Domains larger than the batch size are reduced in batches and merged
 // deterministically.
+//
+// Ensures: a failed output (Failed, Error) still holds, in merge mode, the
+// candidates no cluster holds, as is: one rejected cluster no longer
+// drops the domain (ai-guide's trace lost 78 rules, remap 2026-12-01). A
+// cached failed output is reduced again, never reused: both failures of
+// that remap succeeded on a plain retry.
 func (r *Reducer) reduceDomain(
 	ctx context.Context,
 	domain string,
@@ -197,6 +203,8 @@ func (r *Reducer) reduceDomain(
 		switch unmarshalErr := json.Unmarshal(data, &cached); {
 		case unmarshalErr != nil:
 			r.Log.WarnContext(ctx, "corrupt reduce cache, re-reducing", "path", outPath)
+		case cached.CandidatesHash == hash && cached.Failed:
+			r.Log.InfoContext(ctx, "cached reduce failed, retrying", "domain", domain)
 		case cached.CandidatesHash == hash: // candidates and prompt unchanged
 			rules, stale := keepAllowed(cached.Rules, &mapper.Allowed{
 				Entities: r.Entities, Endpoints: r.Endpoints, Actors: r.Actors,
@@ -231,7 +239,7 @@ func (r *Reducer) reduceDomain(
 			return Output{}, usage, err
 		}
 	}
-	if !out.Failed && len(asIsRules) > 0 {
+	if len(asIsRules) > 0 {
 		for i := range asIsRules {
 			out.Rules = append(out.Rules, asIs(&asIsRules[i]))
 		}

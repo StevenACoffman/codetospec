@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """remapcheck.py: the measurements a remap owes (TODO.md, "Map Input").
 
-Usage: uv run scripts/remapcheck.py RUN_A RUN_B [NAME=BASELINE_DIR ...]
+Usage: uv run scripts/remapcheck.py [--previous DIR] RUN_A RUN_B [NAME=BASELINE_DIR ...]
 
 RUN_A and RUN_B are two outputs of the same source, mapped with the same
 prompt and model (scripts/remap.sh writes pkg twice). Each BASELINE_DIR is
@@ -17,9 +17,19 @@ writes a markdown report on stdout, never touches an output.
    technical count the 2026-11-04 map-prompt fix should restore (786 on pkg
    before the remap that lost them), and the small-chunk inflation the
    ablation saw (+29 % under 100 lines).
+3. With --previous (the last remap's fresh run, scripts/remap.sh keeps it
+   as <VARIANCE_DIR>.previous): B against it by nature on their common
+   chunks. Same prompt key, same chunk content: a move beyond section 1's
+   noise is a change behind the model id (docs/verification/
+   remap-2026-12-01.md: business -20 % in a month).
+4. When A's replies were written: A is mostly cached, so it mixes replies
+   of different dates. Its common chunks with B, split by whether A's
+   reply is from B's day, show how much of section 1 is noise and how much
+   is that mix.
 """
 
 import collections
+import datetime
 import json
 import os
 import statistics
@@ -34,7 +44,7 @@ NATURES = ("business", "technical", "presentation")
 
 
 def load(out):
-    """chunk id -> (lines, Counter of natures), failed and stale chunks left out.
+    """chunk id -> (lines, Counter of natures, reply date), failed and stale left out.
 
     The map cache keeps the output of a chunk the code no longer has (its
     file changed, so its content hash did). The current chunks overlap only
@@ -54,7 +64,7 @@ def load(out):
         entries.append((os.path.getmtime(path), f[:-5], o))
     newest = collections.defaultdict(list)  # file -> spans, newest first
     chunks = {}
-    for _, cid, o in sorted(entries, key=lambda e: (-e[0], e[1])):
+    for mtime, cid, o in sorted(entries, key=lambda e: (-e[0], e[1])):
         start, end = o["start_line"], o["end_line"]
         spans = newest[o["path"]]
         stale = any(overlaps((start, end), span) for span in spans)
@@ -64,6 +74,7 @@ def load(out):
         chunks[cid] = (
             end - start + 1,
             collections.Counter(r.get("nature") for r in o["rules"]),
+            datetime.date.fromtimestamp(mtime).isoformat(),
         )
     return chunks
 
@@ -83,7 +94,7 @@ def size_of(lines):
 def totals(chunks, ids=None):
     """(nature -> count, size -> [chunks, rules])"""
     by_nature, by_size = collections.Counter(), collections.defaultdict(lambda: [0, 0])
-    for cid, (lines, natures) in chunks.items():
+    for cid, (lines, natures, _) in chunks.items():
         if ids is not None and cid not in ids:
             continue
         by_nature.update(natures)
@@ -117,11 +128,33 @@ def diff_counts(old, new):
     return ", ".join(f"{k} {kinds[k]}" for k in sorted(kinds)) or "no change"
 
 
+def nature_table(left, right, ids, left_name, right_name):
+    """Markdown table of the candidates by nature of two runs on ids."""
+    tl, _ = totals(left, ids)
+    tr, _ = totals(right, ids)
+    rows = [
+        f"| nature | {left_name} | {right_name} | change |",
+        "|---|---:|---:|---:|",
+    ]
+    for n in (*NATURES, None):
+        lv = sum(tl.values()) if n is None else tl[n]
+        rv = sum(tr.values()) if n is None else tr[n]
+        change = f"{100 * (rv - lv) / lv:+.1f} %" if lv else "–"
+        rows.append(f"| {n or 'all'} | {lv} | {rv} | {change} |")
+    return "\n".join(rows)
+
+
 def main(argv):
-    if len(argv) < 3:
+    args = argv[1:]
+    previous_dir = None
+    if args[:1] == ["--previous"] and len(args) > 1:
+        previous_dir, args = args[1], args[2:]
+    if len(args) < 2:
         sys.exit(__doc__)
-    a_dir, b_dir = argv[1], argv[2]
-    baselines = [arg.split("=", 1) for arg in argv[3:]]
+    a_dir, b_dir = args[0], args[1]
+    baselines = [arg.split("=", 1) for arg in args[2:]]
+    if previous_dir:
+        baselines.append(("previous", previous_dir))
     a, b = load(a_dir), load(b_dir)
     common = sorted(set(a) & set(b))
     print(
@@ -184,6 +217,41 @@ def main(argv):
         "\nRead: technical near the baseline that predates the loss (786 on pkg); "
         "small-chunk rules not far above it; A vs B differences are the noise floor "
         "for every other comparison."
+    )
+
+    if previous_dir:
+        previous = load(previous_dir)
+        shared = set(previous) & set(b)
+        print(
+            "\n## 3. B against the previous fresh run (a change behind the model id)\n"
+        )
+        print(
+            f"Previous `{previous_dir}`: {len(previous)} chunks, {len(shared)} in common "
+            f"with B; replies {min((c[2] for c in previous.values()), default='–')} to "
+            f"{max((c[2] for c in previous.values()), default='–')}.\n"
+        )
+        print(nature_table(previous, b, shared, "previous", "B"))
+        print(
+            "\nRead: beyond section 1's noise, the same chunks under the same prompt are "
+            "labeled differently: re-measure every nature-based count before comparing."
+        )
+
+    print("\n## 4. When A's replies were written\n")
+    dates = collections.Counter(c[2] for c in a.values())
+    print("| date | chunks |\n|---|---:|")
+    for d in sorted(dates):
+        print(f"| {d} | {dates[d]} |")
+    b_day = max((c[2] for c in b.values()), default=None)
+    same = {c for c in common if a[c][2] == b[c][2]}
+    print(f"\nCommon chunks whose A reply is from B's day ({b_day}): {len(same)}\n")
+    print(nature_table(a, b, same, "A", "B"))
+    print(
+        f"\nThe other {len(common) - len(same)} common chunks (A from an earlier day):\n"
+    )
+    print(nature_table(a, b, set(common) - same, "A", "B"))
+    print(
+        "\nRead: the same-day chunks are the noise; a larger move on the others is the "
+        "mix of labelings a cached output carries."
     )
 
 

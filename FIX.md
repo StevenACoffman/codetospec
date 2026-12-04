@@ -141,14 +141,14 @@ here; once the fixes ship, their measurement goes into a new
 
 ## Recommendations
 
-| # | Finding | Change | Priority |
-|---|---|---|---|
-| R1 | F2 | Apply `--exclude` to the citations of extractor `rule` and `domain` facts in the core | High |
-| R2 | F2 | Pass the same exclusions to the webapp extractor in `scanwebapp.sh` | Medium |
-| R3 | F3 | Index package-level `var`s as test targets in the Go extractor | High |
-| R4 | F4 | Say "at the scope of the grant" in the role sentence | Low |
-| R5 | F5, F6 | Record the missing rule and the two invariants in a person-owned rule-fact file | Low |
-| R6 | F8 | Let a rule fact name the entity it governs; decide after the concept measurement | Deferred |
+| #   | Finding | Change                                                                                | Priority        |
+| --- | ------- | ------------------------------------------------------------------------------------- | --------------- |
+| R1  | F2      | Apply `--exclude` to the citations of extractor `rule` and `domain` facts in the core | High            |
+| R2  | F2      | Pass the same exclusions to the webapp extractor in `scanwebapp.sh`                   | Medium          |
+| R3  | F3      | Index package-level `var`s as test targets in the Go extractor                        | High            |
+| R4  | F4      | Say "at the scope of the grant" in the role sentence                                  | Low             |
+| R5  | F5, F6  | Record the missing rule and the two invariants in a person-owned rule-fact file       | Low             |
+| R6  | F8      | Let a rule fact name the entity it governs; decide after the concept measurement      | Done 2026-12-03 |
 
 ### R1. Exclusions apply to extractor rule facts
 
@@ -200,7 +200,7 @@ question.
 If F5 recurs across services, consider a map prompt note on "error paths
 that skip and continue", measured as usual.
 
-### R6. Rule facts may name the entity they govern (deferred)
+### R6. Rule facts may name the entity they govern (done 2026-12-03, step 7)
 
 Let a rule fact carry an entities attribute (a contract constant in
 `internal/extract`), validated against entity nodes and rendered as a
@@ -342,8 +342,12 @@ Ground rules for all steps (`AGENTS.md`):
    re-mapped the chunks of `scopes.go` and `support.go`: a few LLM rules
    of the permissions domain were rewritten (5 added, 3 removed).
 
-### Step 7 — R6 (deferred)
+### Step 7 — R6 (done 2026-12-03)
 
-Revisit after the `TODO.md` item "Apply the concept regrouping" has its
-measurement on a confirmed model. At that point, decide between a
-`touches` edge from rule facts and a concept-only hint, and plan it then.
+Decided: a `touches` edge, the one edge concept placement reads. A rule
+fact's `entities` (`extract.AttrEntities`, table or kind names) becomes
+one per entity node; a name no table fact has gets none, so a missing
+extractor never costs the rule. The webapp role rules name
+`UserPermissions`. On a rerun of admin (no LLM call), all 46 role rules
+touch it and get `nature_by_evidence: business`, where none had evidence.
+No confirmed model has that entity yet, so none is placed.

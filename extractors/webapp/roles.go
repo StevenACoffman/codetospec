@@ -16,6 +16,13 @@ const (
 	attrCapabilities = "capabilities" // comma-separated Go names
 )
 
+// grantsKind is the Datastore kind that stores what each role grants a
+// user: admin's UserPermissions ("a datastore model of a user's
+// permission assignments", models/user_permissions.go). A role rule names
+// it, so it touches that entity and a confirmed model can place it
+// (FIX.md R6).
+const grantsKind = "UserPermissions"
+
 // role is one RegisterRoleDefinition(RoleDefinition{…}) of the service:
 // granting a user the role grants them its capabilities (on the scope of
 // the grant).
@@ -104,6 +111,7 @@ func roleFact(r *role, w *wording) Fact {
 			attrDomain:       domainOf(path.Dir(r.file)),
 			attrRole:         r.name,
 			attrCapabilities: strings.Join(r.capabilities, ","),
+			attrEntities:     grantsKind,
 		},
 		Source:    Ref{Path: r.file, Lines: lines(r.start, r.end)},
 		Origin:    origin,

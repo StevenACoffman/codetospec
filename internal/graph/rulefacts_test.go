@@ -1,6 +1,7 @@
 package graph_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -229,6 +230,51 @@ func TestMechanicalRuleRoute(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("rule edges %v lack exposed_by %s", rule.Edges, endpoint.ID)
+	}
+}
+
+// TestMechanicalRuleEntities: a rule fact's entities become touches edges,
+// one per entity node whatever the name's spelling; a name no table fact
+// has gets no edge and costs the rule nothing.
+func TestMechanicalRuleEntities(t *testing.T) {
+	table := extract.Fact{
+		Kind:   "table",
+		ID:     "table.kind.UserPermissions",
+		Attrs:  map[string]string{"name": "UserPermissions"},
+		Source: extract.Ref{Path: "models/user_permissions.go", Lines: "117-124"},
+	}
+	cases := map[string]struct {
+		entities string
+		want     []string
+	}{
+		"a known table": {"UserPermissions", []string{"entity.userpermissions"}},
+		"two spellings, one id": {
+			"UserPermissions, userpermissions",
+			[]string{"entity.userpermissions"},
+		},
+		"an unknown table": {"Grant", nil},
+		"none":             {"", nil},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := ruleFact("rule.role")
+			f.Attrs[extract.AttrEntities] = tc.entities
+			kept, rejected := graph.ValidateRuleFacts([]extract.Fact{table, f})
+			if len(rejected) != 0 {
+				t.Fatalf("rejected = %v", rejected)
+			}
+			var touched []string
+			for _, n := range graph.Build(kept, nil, extract.DomainResolver{}, "en", nil) {
+				for _, e := range n.Edges {
+					if n.Type == graph.TypeRule && e.Type == graph.EdgeTouches {
+						touched = append(touched, e.To)
+					}
+				}
+			}
+			if !slices.Equal(touched, tc.want) {
+				t.Errorf("touches = %q, want %q", touched, tc.want)
+			}
+		})
 	}
 }
 

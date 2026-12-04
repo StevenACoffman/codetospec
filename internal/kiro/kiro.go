@@ -152,9 +152,9 @@ func requirementsDoc(
 	b.WriteString("\n## Requirements\n")
 	for i, r := range reqs {
 		fmt.Fprintf(&b, "\n### Requirement %d: %s\n\n", i+1, oneLine(r.rule.Title))
-		fmt.Fprintf(&b, "<!-- codetospec: %s · crosscheck: %s · code: %s%s -->\n\n",
-			r.rule.ID, cmp.Or(r.rule.Extra["crosscheck"], "unchecked"), citations(r.rule),
-			nonClaims(r.rule))
+		fmt.Fprintf(&b, "<!-- codetospec: %s · crosscheck: %s%s · code: %s%s -->\n\n",
+			r.rule.ID, cmp.Or(r.rule.Extra["crosscheck"], "unchecked"), priorityOf(r.rule),
+			citations(r.rule), nonClaims(r.rule))
 		fmt.Fprintf(&b, "#### Acceptance Criteria\n\n1. %s\n", criterion(r.rule))
 	}
 	return []byte(b.String())
@@ -200,6 +200,16 @@ func criterion(rule *graph.Node) string {
 		sentence = capitals
 	}
 	return strings.TrimSuffix(oneLine(sentence), ".")
+}
+
+// priorityOf is the MoSCoW tier a person ranked the rule in, for the trace
+// comment: " · priority: must", "" when unranked. Kiro's requirements
+// carry no priority of their own.
+func priorityOf(rule *graph.Node) string {
+	if tier := rule.Extra[graph.ExtraPriority]; tier != "" {
+		return " · priority: " + tier
+	}
+	return ""
 }
 
 // nonClaims is what the rule does not claim (the acceptance pass), for

@@ -63,6 +63,12 @@ type Measures struct {
 	// so fewer is better.
 	NFRTargets          int `json:"nfr_targets"`
 	ConditionMismatches int `json:"condition_mismatches"`
+	// MapFailed and ReduceFailed count the run's coverage gaps of those
+	// reasons: code that produced no rule because a call failed. A domain
+	// whose reduce failed and kept no rule has no node, so PartialDomains
+	// cannot see it (ai-guide's trace, remap 2026-12-01).
+	MapFailed    int `json:"map_failed"`
+	ReduceFailed int `json:"reduce_failed"`
 }
 
 // LoadManifest reads a manifest file.
@@ -79,10 +85,18 @@ func LoadManifest(path string) (Manifest, error) {
 }
 
 // Measure counts what a graph's nodes, re-checked by the current code,
-// report: nodes after grounding.Annotate, the verify violation count and
-// the drift report of the same tree.
-func Measure(nodes []graph.Node, violations int, report drift.Report) Measures {
+// report: nodes after grounding.Annotate, the questions the run raised
+// (its questions.json: the coverage gaps are not in the nodes), the
+// verify violation count and the drift report of the same tree.
+func Measure(
+	nodes []graph.Node,
+	raised []questions.Question,
+	violations int,
+	report drift.Report,
+) Measures {
 	m := Measures{Violations: violations, Drifted: report.Stale + report.Broken}
+	gaps := gapsByReason(raised) // a generated file is no failure: not counted
+	m.MapFailed, m.ReduceFailed = gaps[graph.GapMapFailed], gaps[graph.GapReduceFailed]
 	for i := range nodes {
 		n := &nodes[i]
 		switch n.Type {
@@ -115,6 +129,17 @@ func Measure(nodes []graph.Node, violations int, report drift.Report) Measures {
 		}
 	}
 	return m
+}
+
+// gapsByReason counts raised's coverage gaps by reason.
+func gapsByReason(raised []questions.Question) map[graph.GapReason]int {
+	counts := make(map[graph.GapReason]int)
+	for _, q := range raised {
+		if q.Kind == questions.KindCoverageGap {
+			counts[graph.GapReasonOf(q.Detail)]++
+		}
+	}
+	return counts
 }
 
 // trusted reports whether a crosscheck verdict lets an agent rely on a
@@ -155,5 +180,7 @@ func Compare(baseline, got *Measures) []string {
 	more("nfr_target questions", baseline.NFRTargets, got.NFRTargets)
 	more("condition_mismatch questions", baseline.ConditionMismatches, got.ConditionMismatches)
 	more("EARS form issues", baseline.EARSIssues, got.EARSIssues)
+	more("failed map chunks", baseline.MapFailed, got.MapFailed)
+	more("failed reduce domains", baseline.ReduceFailed, got.ReduceFailed)
 	return worse
 }

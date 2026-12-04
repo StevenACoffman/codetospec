@@ -66,6 +66,14 @@ const (
 	// code than it cites now (graph.ExtraTargetStale): check it still
 	// holds, then update its digest in targets.yaml.
 	KindStaleTarget = "stale_target"
+	// KindStalePriority: a rule was ranked for other code than it cites
+	// now (graph.ExtraPriorityStale): check its tier still holds, then
+	// update its digest in priorities.yaml.
+	KindStalePriority = "stale_priority"
+	// KindStillNeeded: an API type the code declares deprecated, every
+	// field of it: is it still needed, or can it go? About the
+	// declaration, so its id hashes no code.
+	KindStillNeeded = "still_needed"
 	// KindConceptConflict: a business rule whose evidence names concepts of
 	// the confirmed model that share no owner (concept.ExtraConceptConflict,
 	// each option with its evidence): the rule belongs to one of them, or
@@ -85,6 +93,9 @@ const (
 	KindColumnLink  = "column_link"
 	KindCoverageGap = "coverage_gap"
 )
+
+// deprecatedDetail is a still_needed question's detail.
+const deprecatedDetail = "deprecated API type"
 
 // shownEvidence is how many evidence lines a divergence's detail quotes.
 const shownEvidence = 3
@@ -106,6 +117,9 @@ type Findings struct {
 	Gaps  []graph.CoverageGap // from graph.AnnotateCoverage
 	Pairs []alignment.Pair    // from alignment.Measure
 	Links []extract.ColumnLink
+	// Deprecated are the API types the code declares deprecated
+	// (extract.DeprecatedAPITypes).
+	Deprecated []string
 }
 
 // List lists the questions the findings raise.
@@ -147,6 +161,9 @@ func List(in *Findings) []Question {
 	for _, l := range in.Links {
 		add(KindColumnLink, l.String(), l.String(), l.String(), "")
 	}
+	for _, name := range in.Deprecated {
+		add(KindStillNeeded, name, deprecatedDetail, name, "")
+	}
 	slices.SortFunc(qs, func(a, b Question) int { return cmp.Compare(a.ID, b.ID) })
 	return qs
 }
@@ -183,6 +200,7 @@ func ruleFindings(n *graph.Node) []finding {
 		{KindConditionMismatch, graph.ExtraConditionDisagreement},
 		{KindExampleContradicted, graph.ExtraExamplesContradicted},
 		{KindStaleTarget, graph.ExtraTargetStale},
+		{KindStalePriority, graph.ExtraPriorityStale},
 	} {
 		if v := n.Extra[k.extra]; v != "" {
 			found = append(found, finding{k.kind, v, v})

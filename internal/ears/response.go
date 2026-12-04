@@ -19,12 +19,14 @@ type Response struct {
 }
 
 // Object is the response after its action: what the action is done to,
-// "" when it names none; the whole text when the action is unknown.
+// "" when it names none; the whole text when the action is unknown. The
+// punctuation that ends the action ("map x to title, y to z") is not
+// part of it.
 func (r Response) Object() string {
 	if r.Action == "" {
 		return r.Text
 	}
-	return strings.TrimSpace(strings.TrimPrefix(r.Text, r.Action))
+	return strings.TrimSpace(strings.TrimLeft(strings.TrimPrefix(r.Text, r.Action), wordEnds))
 }
 
 // Actions are c's response actions, in order, "" for an unknown one.
@@ -54,12 +56,18 @@ func WithActions(c *Components, actions []string) Components {
 	return out
 }
 
+// wordEnds are the characters that end the action's last word: a space,
+// or the punctuation a list of responses written as one puts after it
+// (2026-12-03: "map the overall goal to title, desired outcome to …"
+// failed ai-guide's chunk at three remaps).
+const wordEnds = " ,;:"
+
 // opensWith reports whether action is the opening words of text, whole
 // words: the one test of an action, for the model's components and for
 // actions read back.
 func opensWith(text, action string) bool {
 	rest, ok := strings.CutPrefix(text, action)
-	return ok && action != "" && (rest == "" || rest[0] == ' ')
+	return ok && action != "" && (rest == "" || strings.ContainsRune(wordEnds, rune(rest[0])))
 }
 
 // checkResponse returns why r, a response the model wrote, cannot be

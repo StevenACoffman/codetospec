@@ -52,7 +52,9 @@ func TestExport(t *testing.T) {
 				"**Observable** (how to tell success from an imitation): (state, test) "+
 				"The stored invoice holds 15 days.\n\n"+
 				"**Does not claim**:\n- does not prorate a cancellation",
-			"supported", map[string]string{graph.ExtraEARSActions: "bill"}),
+			"supported", map[string]string{
+				graph.ExtraEARSActions: "bill", graph.ExtraPriority: "should",
+			}),
 		rule("billing", "nightly",
 			"**Requirement (EARS)**: The scheduler shall close the invoices at midnight.",
 			"unchecked", nil),

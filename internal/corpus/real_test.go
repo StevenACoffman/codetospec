@@ -49,6 +49,15 @@ func TestCorpus(t *testing.T) {
 			if !update && head != entry.Commit {
 				t.Skipf("source at %s, baseline recorded at %s: re-record it", head, entry.Commit)
 			}
+			// Uncommitted edits move the cited code as a new commit would:
+			// drift and grounding would measure someone's work in progress.
+			if changed := gitChanged(t, src); changed != "" {
+				t.Skipf(
+					"source %s has uncommitted changes (%s…): commit or stash them",
+					src,
+					changed,
+				)
+			}
 
 			got := measure(t, entry, src, out)
 
@@ -89,7 +98,13 @@ func measure(t *testing.T, entry *corpus.Entry, src, out string) corpus.Measures
 	}
 	nodes = grounding.Annotate(roots, nodes, opts)
 	nodes = quality.AnnotateThresholds(roots, nodes, opts, grounding.Quantities(facts))
-	return corpus.Measure(nodes, len(verify.Run(nodes, roots)), drift.Check(nodes, roots))
+	ledger, err := render.LoadQuestions(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return corpus.Measure(
+		nodes, ledger.Questions, len(verify.Run(nodes, roots)), drift.Check(nodes, roots),
+	)
 }
 
 func dirFS(dirs map[string]string) map[string]fs.FS {
@@ -130,6 +145,21 @@ func gitHead(t *testing.T, dir string) string {
 		t.Fatalf("git rev-parse in %s: %v", dir, err)
 	}
 	return strings.TrimSpace(string(head))
+}
+
+// gitChanged is the first path under dir with uncommitted changes, ""
+// when there is none.
+func gitChanged(t *testing.T, dir string) string {
+	t.Helper()
+	// dir comes from the committed manifest, not outside input.
+	cmd := exec.CommandContext( //nolint:gosec // G204: see above.
+		t.Context(), "git", "-C", dir, "status", "--porcelain", "--untracked-files=no", "--", ".")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git status in %s: %v", dir, err)
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	return first
 }
 
 func writeManifest(t *testing.T, m *corpus.Manifest) {

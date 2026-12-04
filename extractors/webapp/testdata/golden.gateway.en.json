@@ -50,7 +50,7 @@
     },
     "source": {
       "path": "gcloud/pubsub/receiving.go",
-      "lines": "5-15",
+      "lines": "6-12",
       "root": "pkg"
     },
     "origin": "webapp",
@@ -79,7 +79,7 @@
     },
     "source": {
       "path": "gcloud/pubsub/protobuf.go",
-      "lines": "3-9",
+      "lines": "5-11",
       "root": "pkg"
     },
     "origin": "webapp",
@@ -93,7 +93,21 @@
     },
     "source": {
       "path": "gcloud/pubsub/receiving.go",
-      "lines": "5-15",
+      "lines": "6-12",
+      "root": "pkg"
+    },
+    "origin": "webapp",
+    "certainty": "static"
+  },
+  {
+    "kind": "reach",
+    "id": "reach.pkg.gcloud/pubsub/receiving.go#DecodeAndValidatePushMsgWithMetadata",
+    "attrs": {
+      "symbol": "pubsub.DecodeAndValidatePushMsgWithMetadata"
+    },
+    "source": {
+      "path": "gcloud/pubsub/receiving.go",
+      "lines": "15-25",
       "root": "pkg"
     },
     "origin": "webapp",
@@ -107,7 +121,7 @@
     },
     "source": {
       "path": "gcloud/pubsub/receiving.go",
-      "lines": "18-20",
+      "lines": "28-30",
       "root": "pkg"
     },
     "origin": "webapp",

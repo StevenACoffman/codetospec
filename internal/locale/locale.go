@@ -104,6 +104,14 @@ type Readme struct {
 	ReadmeCoverage
 	ReadmeReview
 	ReadmeModel
+	ReadmePriorities
+}
+
+// ReadmePriorities is the line on a person's ranking (priorities.yaml).
+type ReadmePriorities struct {
+	PrioritiesFmt       string // %d must, should, could, won't, unranked
+	UnrankedDomainsFmt  string // %s: the domains with the most unranked rules
+	UnusedPrioritiesFmt string // %d priorities matching no rule
 }
 
 // ReadmeCounts opens the README: title and node counts.
@@ -374,6 +382,20 @@ func newReadme(tr translate) Readme {
 		ReadmeCoverage: newReadmeCoverage(tr),
 		ReadmeReview:   newReadmeReview(tr),
 		ReadmeModel:    newReadmeModel(tr),
+		ReadmePriorities: ReadmePriorities{
+			PrioritiesFmt: tr(
+				"- Priorités (`priorities.yaml`) : %d indispensables, %d importantes, %d souhaitables, %d exclues ; %d règles non classées",
+				"- Priorities (`priorities.yaml`): %d must, %d should, %d could, %d won't; %d rules unranked",
+			),
+			UnrankedDomainsFmt: tr(
+				" (le plus dans %s)",
+				" (most in %s)",
+			),
+			UnusedPrioritiesFmt: tr(
+				" ; %d priorités ne correspondent à aucune règle (règle disparue ou renommée)",
+				"; %d priorities match no rule (rule gone or renamed)",
+			),
+		},
 	}
 }
 

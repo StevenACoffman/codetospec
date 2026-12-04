@@ -9,10 +9,10 @@ import (
 
 // authenticators returns the functions of sources that authenticate a
 // request: they return an error, take the request (*http.Request or
-// http.Header) and read a secret — ctx.Secrets().Get(…) or
-// secrets.Validate(…) — themselves or through a function of their own
-// package. Their error denies: pubsub.DecodeAndValidatePushMsg checks a
-// push message's signature this way, though it fails with InvalidInput.
+// http.Header) and read a secret (readsSecret), themselves or through the
+// functions of their own package they call, at any depth. Their error
+// denies: pubsub.DecodeAndValidatePushMsg checks a push message's
+// signature this way, though it fails with InvalidInput.
 func authenticators(sources []source) []qualifiedName {
 	readers := secretReaders(sources)
 	var found []qualifiedName
@@ -21,7 +21,7 @@ func authenticators(sources []source) []qualifiedName {
 		reads := readers[packageOf(s)]
 		for _, fn := range funcDecls(s.file) {
 			if fn.Recv == nil && returnsErrorLast(fn.Type) && takesRequest(fn.Type) &&
-				(reads[fn.Name.Name] || callsAny(fn.Body, reads)) {
+				reads[fn.Name.Name] {
 				found = append(found, qualifiedName{pkg: s.file.Name.Name, name: fn.Name.Name})
 			}
 		}
@@ -40,19 +40,35 @@ func packageOf(s *source) pkgKey {
 }
 
 // secretReaders returns, per package, the functions that read a secret
-// (see readsSecret).
+// (readsSecret) or call, unqualified, one of their package that does, at
+// any depth: since webapp's b8a2b80e6d7, DecodeAndValidatePushMsg reaches
+// its secret two calls down, and one hop lost every pubsub guard rule.
 func secretReaders(sources []source) map[pkgKey]map[string]bool {
-	readers := make(map[pkgKey]map[string]bool)
+	bodies := make(map[pkgKey][]*ast.FuncDecl)
 	for i := range sources {
 		k := packageOf(&sources[i])
-		for _, fn := range funcDecls(sources[i].file) {
-			if !readsSecret(fn.Body) {
-				continue
+		bodies[k] = append(bodies[k], funcDecls(sources[i].file)...)
+	}
+	readers := make(map[pkgKey]map[string]bool)
+	for k, fns := range bodies {
+		reads := make(map[string]bool)
+		for _, fn := range fns {
+			if readsSecret(fn.Body) {
+				reads[fn.Name.Name] = true
 			}
-			if readers[k] == nil {
-				readers[k] = make(map[string]bool)
+		}
+		// Add the callers of readers until none is new: at most one round
+		// per function, the package's call depth.
+		for grew := len(reads) > 0; grew; {
+			grew = false
+			for _, fn := range fns {
+				if !reads[fn.Name.Name] && callsAny(fn.Body, reads) {
+					reads[fn.Name.Name], grew = true, true
+				}
 			}
-			readers[k][fn.Name.Name] = true
+		}
+		if len(reads) > 0 {
+			readers[k] = reads
 		}
 	}
 	return readers
@@ -70,8 +86,12 @@ func funcDecls(file *ast.File) []*ast.FuncDecl {
 	return fns
 }
 
-// readsSecret reports whether body reads a secret: x.Secrets().Get(…) or
-// secrets.Validate(…).
+// readsSecret reports whether body reads a secret: x.Secrets().Get(…),
+// x.Secrets().GetCandidates(…) or secrets.Validate(…). GetCandidates is
+// how webapp reads a secret since b8a2b80e6d7 (2026-11-30, every value of
+// a rotation); without it every authenticator, pubsub's push check among
+// them, went unrecognized and its guard rules were lost (assignments' 6,
+// docs/verification/grounding-drop-2026-12-03.md).
 func readsSecret(body *ast.BlockStmt) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -85,7 +105,8 @@ func readsSecret(body *ast.BlockStmt) bool {
 		}
 		switch x := sel.X.(type) {
 		case *ast.CallExpr:
-			found = found || sel.Sel.Name == getMethod && calledName(x) == "Secrets"
+			found = found || (sel.Sel.Name == getMethod || sel.Sel.Name == getCandidatesMethod) &&
+				calledName(x) == "Secrets"
 		case *ast.Ident:
 			found = found || x.Name == "secrets" && sel.Sel.Name == "Validate"
 		}
@@ -153,6 +174,9 @@ func isCredentialName(name string) bool {
 
 // getMethod reads a value by key: a header, a query parameter, a secret.
 const getMethod = "Get"
+
+// getCandidatesMethod reads every current value of a secret being rotated.
+const getCandidatesMethod = "GetCandidates"
 
 // urlQuery is the method of a request URL returning its query parameters.
 const urlQuery = "Query"

@@ -3,6 +3,7 @@ package render
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/StevenACoffman/codetospec/internal/atomicfs"
@@ -27,6 +28,22 @@ func writeQuestions(outDir string, ledger *questions.Ledger) error {
 		return fmt.Errorf("write %s: %w", QuestionsFile, err)
 	}
 	return nil
+}
+
+// LoadQuestions reads the ledger writeQuestions wrote in outDir: what a
+// reader of a finished output (the corpus) counts, the resolutions
+// attached as they were.
+func LoadQuestions(outDir string) (questions.Ledger, error) {
+	path := filepath.Join(outDir, QuestionsFile)
+	data, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return questions.Ledger{}, fmt.Errorf("read %s: %w", QuestionsFile, err)
+	}
+	var ledger questions.Ledger
+	if err = json.Unmarshal(data, &ledger); err != nil {
+		return questions.Ledger{}, fmt.Errorf("parse %s: %w", path, err)
+	}
+	return ledger, nil
 }
 
 // resolutionsLine counts the questions and those a person resolved, the

@@ -53,6 +53,9 @@ const (
 	attrName        = "name"
 	attrValue       = "value"
 	attrRoute       = "route"
+	// attrEntities, on a rule fact, names the tables or kinds it governs,
+	// comma-separated (codetospec's extract.AttrEntities).
+	attrEntities    = "entities"
 	attrMethod      = "method"
 	attrPath        = "path"
 	attrHandler     = "handler"

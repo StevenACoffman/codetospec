@@ -5,6 +5,7 @@ type: FR
 quality_attribute: reliability
 codetospec_rule: rule.billing.round
 codetospec_crosscheck: supported
+codetospec_priority: must
 ---
 
 # FR-002: Round invoices

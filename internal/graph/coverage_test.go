@@ -66,3 +66,25 @@ func TestAnnotateCoverage(t *testing.T) {
 		})
 	}
 }
+
+// TestGapReasonOf: a gap's reason reads back from the text String writes,
+// whatever its path and lines.
+func TestGapReasonOf(t *testing.T) {
+	cases := map[string]graph.CoverageGap{
+		"a failed chunk": {
+			Domain: "a",
+			Reason: graph.GapMapFailed,
+			Path:   "a b.go",
+			Lines:  "1-40",
+		},
+		"a failed domain":  {Domain: "a", Reason: graph.GapReduceFailed},
+		"a generated file": {Domain: "a", Reason: graph.GapGenerated, Path: "gen.go"},
+	}
+	for name, gap := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := graph.GapReasonOf(gap.String()); got != gap.Reason {
+				t.Errorf("GapReasonOf(%q) = %q, want %q", gap.String(), got, gap.Reason)
+			}
+		})
+	}
+}

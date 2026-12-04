@@ -1,6 +1,7 @@
 package graph_test
 
 import (
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -251,12 +252,21 @@ func TestBuildDomainDependsOnGoStyleImports(t *testing.T) {
 		},
 	}
 	rule := func(domain string) reducer.Output {
-		return reducer.Output{Domain: domain, DomainSummary: "s", Rules: []reducer.Rule{{
-			Slug: "r", Title: "T", EarsKind: earsEvent, Requirement: whenXThenY,
-			Citations:          []extract.Ref{{Path: "internal/" + domain + "/x.go", Lines: "1-2"}},
-			AcceptanceCriteria: []string{"a", "b"},
-			Nature:             natureBusiness, Origin: originExplicit, Confidence: 0.9,
-		}}}
+		return reducer.Output{Domain: domain, DomainSummary: "s", Rules: []reducer.Rule{
+			{
+				Slug:        "r",
+				Title:       "T",
+				EarsKind:    earsEvent,
+				Requirement: whenXThenY,
+				Citations: []extract.Ref{
+					{Path: "internal/" + domain + "/x.go", Lines: firstLines},
+				},
+				AcceptanceCriteria: []string{"a", "b"},
+				Nature:             natureBusiness,
+				Origin:             originExplicit,
+				Confidence:         0.9,
+			},
+		}}
 	}
 	nodes := graph.Build(
 		facts,
@@ -508,7 +518,7 @@ func TestBuildDomainDependsOnImportedDirectory(t *testing.T) {
 	rule := func(domain, dir string) reducer.Output {
 		return reducer.Output{Domain: domain, DomainSummary: "s", Rules: []reducer.Rule{{
 			Slug: "r", Title: "T", EarsKind: earsEvent, Requirement: whenXThenY,
-			Citations:          []extract.Ref{{Path: dir + "/x.go", Lines: "1-2"}},
+			Citations:          []extract.Ref{{Path: dir + "/x.go", Lines: firstLines}},
 			AcceptanceCriteria: []string{"a", "b"},
 			Nature:             natureBusiness, Origin: originExplicit, Confidence: 0.9,
 		}}}
@@ -528,4 +538,35 @@ func TestBuildDomainDependsOnImportedDirectory(t *testing.T) {
 		return
 	}
 	t.Fatal("domain.cmd not found")
+}
+
+// firstLines is the citation span of the rules these tests build.
+const firstLines = "1-2"
+
+// TestBuildFailedReduceKeepsItsRules: a failed reduce output that still
+// holds rules (merge mode keeps the unclustered candidates) gives its
+// domain a node and its rules, which coverage then marks partial.
+func TestBuildFailedReduceKeepsItsRules(t *testing.T) {
+	failed := reducer.Output{
+		Domain: "trace", Failed: true, Error: "invalid JSON",
+		Rules: []reducer.Rule{{
+			Slug: "r", Title: "T", EarsKind: earsEvent, Requirement: whenXThenY,
+			Citations: []extract.Ref{{Path: "trace/x.go", Lines: firstLines}},
+			Nature:    natureBusiness, Origin: originExplicit, Confidence: 0.9,
+		}},
+	}
+	nodes := graph.AnnotateCoverage(
+		graph.Build(nil, []reducer.Output{failed}, extract.DomainResolver{}, "fr", nil),
+		[]graph.CoverageGap{{Domain: "trace", Reason: graph.GapReduceFailed}},
+	)
+	got := map[string]string{}
+	for i := range nodes {
+		got[nodes[i].ID] = nodes[i].Extra[graph.ExtraCoverage]
+	}
+	if _, ok := got["rule.trace.r"]; !ok {
+		t.Errorf("rule.trace.r missing from %v", slices.Sorted(maps.Keys(got)))
+	}
+	if got["domain.trace"] != graph.CoveragePartial {
+		t.Errorf("domain.trace coverage = %q, want %q", got["domain.trace"], graph.CoveragePartial)
+	}
 }

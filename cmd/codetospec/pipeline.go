@@ -180,6 +180,7 @@ func (p *pipeline) run(ctx context.Context) error {
 	meta.Reviewed = reviewedFiles
 	meta.Resolutions = prior.Resolutions
 	meta.UnusedTargets = result.unusedTargets
+	meta.UnusedPriorities = result.unusedPriorities
 	written, diagrams, err := p.modelsAndDiagrams(ctx, models, nodes, ext.facts, &meta)
 	if err != nil {
 		return err
@@ -706,6 +707,7 @@ func buildMeta(cfg *config.Config, ext *extraction, in *metaInputs) render.Meta 
 		Lang:                  cfg.Lang,
 		RuleFactsRejected:     len(ext.rejected),
 		ColumnLinks:           extract.ColumnLinks(ext.facts),
+		DeprecatedTypes:       extract.DeprecatedAPITypes(ext.facts),
 		FactsExcluded:         len(ext.excluded),
 		Actors:                cfg.Actors.Descriptions,
 	}

@@ -16,7 +16,9 @@
         "drifted": 0,
         "ears_issues": 0,
         "nfr_targets": 0,
-        "condition_mismatches": 8
+        "condition_mismatches": 8,
+        "map_failed": 0,
+        "reduce_failed": 0
       }
     },
     {
@@ -38,7 +40,9 @@
         "drifted": 0,
         "ears_issues": 0,
         "nfr_targets": 5,
-        "condition_mismatches": 35
+        "condition_mismatches": 35,
+        "map_failed": 0,
+        "reduce_failed": 0
       }
     },
     {
@@ -51,16 +55,18 @@
       "lang": "en",
       "commit": "64525a8f4f65bdee9f0ee10811ff0e80e16618e2",
       "baseline": {
-        "rules": 6994,
-        "grounded": 1308,
-        "ungrounded": 9,
-        "proven": 1259,
+        "rules": 7066,
+        "grounded": 1319,
+        "ungrounded": 10,
+        "proven": 1269,
         "partial_domains": 2,
         "violations": 0,
         "drifted": 0,
         "ears_issues": 0,
-        "nfr_targets": 3,
-        "condition_mismatches": 164
+        "nfr_targets": 4,
+        "condition_mismatches": 165,
+        "map_failed": 1,
+        "reduce_failed": 0
       }
     },
     {
@@ -82,7 +88,9 @@
         "drifted": 0,
         "ears_issues": 0,
         "nfr_targets": 3,
-        "condition_mismatches": 87
+        "condition_mismatches": 87,
+        "map_failed": 0,
+        "reduce_failed": 0
       }
     },
     {
@@ -104,7 +112,9 @@
         "drifted": 0,
         "ears_issues": 0,
         "nfr_targets": 3,
-        "condition_mismatches": 130
+        "condition_mismatches": 130,
+        "map_failed": 0,
+        "reduce_failed": 0
       }
     },
     {
@@ -126,7 +136,9 @@
         "drifted": 0,
         "ears_issues": 0,
         "nfr_targets": 3,
-        "condition_mismatches": 110
+        "condition_mismatches": 110,
+        "map_failed": 0,
+        "reduce_failed": 0
       }
     },
     {
@@ -148,7 +160,9 @@
         "drifted": 0,
         "ears_issues": 0,
         "nfr_targets": 8,
-        "condition_mismatches": 18
+        "condition_mismatches": 18,
+        "map_failed": 0,
+        "reduce_failed": 0
       }
     },
     {
@@ -170,7 +184,534 @@
         "drifted": 0,
         "ears_issues": 0,
         "nfr_targets": 8,
-        "condition_mismatches": 102
+        "condition_mismatches": 102,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/admin-reports",
+      "src": "~/Documents/git/districts-jobs/admin-reports",
+      "out": "~/spec-graphs/districts-jobs/admin-reports",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 959,
+        "grounded": 151,
+        "ungrounded": 2,
+        "proven": 143,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 2,
+        "condition_mismatches": 4,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/alerter",
+      "src": "~/Documents/git/districts-jobs/alerter",
+      "out": "~/spec-graphs/districts-jobs/alerter",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 80,
+        "grounded": 9,
+        "ungrounded": 0,
+        "proven": 9,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 0,
+        "condition_mismatches": 1,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/deployer",
+      "src": "~/Documents/git/districts-jobs/deployer",
+      "out": "~/spec-graphs/districts-jobs/deployer",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 97,
+        "grounded": 14,
+        "ungrounded": 0,
+        "proven": 14,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 0,
+        "condition_mismatches": 0,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/distutil",
+      "src": "~/Documents/git/districts-jobs/distutil",
+      "out": "~/spec-graphs/districts-jobs/distutil",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 259,
+        "grounded": 49,
+        "ungrounded": 1,
+        "proven": 47,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 0,
+        "condition_mismatches": 1,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/instructional-area-gen",
+      "src": "~/Documents/git/districts-jobs/instructional-area-gen",
+      "out": "~/spec-graphs/districts-jobs/instructional-area-gen",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 4,
+        "grounded": 1,
+        "ungrounded": 0,
+        "proven": 1,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 0,
+        "condition_mismatches": 0,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/isyncso",
+      "src": "~/Documents/git/districts-jobs/isyncso",
+      "out": "~/spec-graphs/districts-jobs/isyncso",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 26,
+        "grounded": 2,
+        "ungrounded": 0,
+        "proven": 2,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 0,
+        "condition_mismatches": 1,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/khanx",
+      "src": "~/Documents/git/districts-jobs/khanx",
+      "out": "~/spec-graphs/districts-jobs/khanx",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 645,
+        "grounded": 100,
+        "ungrounded": 5,
+        "proven": 96,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 3,
+        "condition_mismatches": 8,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/khanxadmin",
+      "src": "~/Documents/git/districts-jobs/khanxadmin",
+      "out": "~/spec-graphs/districts-jobs/khanxadmin",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 74,
+        "grounded": 10,
+        "ungrounded": 2,
+        "proven": 10,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 2,
+        "condition_mismatches": 1,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/listdistricts",
+      "src": "~/Documents/git/districts-jobs/listdistricts",
+      "out": "~/spec-graphs/districts-jobs/listdistricts",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 63,
+        "grounded": 13,
+        "ungrounded": 0,
+        "proven": 13,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 0,
+        "condition_mismatches": 0,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/lms-connect",
+      "src": "~/Documents/git/districts-jobs/lms-connect",
+      "out": "~/spec-graphs/districts-jobs/lms-connect",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 545,
+        "grounded": 78,
+        "ungrounded": 2,
+        "proven": 70,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 2,
+        "condition_mismatches": 2,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/lockwatch",
+      "src": "~/Documents/git/districts-jobs/lockwatch",
+      "out": "~/spec-graphs/districts-jobs/lockwatch",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 42,
+        "grounded": 7,
+        "ungrounded": 0,
+        "proven": 7,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 0,
+        "condition_mismatches": 1,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/moa-transitions",
+      "src": "~/Documents/git/districts-jobs/moa-transitions",
+      "out": "~/spec-graphs/districts-jobs/moa-transitions",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 47,
+        "grounded": 5,
+        "ungrounded": 3,
+        "proven": 4,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 1,
+        "condition_mismatches": 3,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/pkg",
+      "src": "~/Documents/git/districts-jobs/pkg",
+      "out": "~/spec-graphs/districts-jobs/pkg",
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 720,
+        "grounded": 128,
+        "ungrounded": 0,
+        "proven": 117,
+        "partial_domains": 3,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 0,
+        "condition_mismatches": 5,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/pull-demographics",
+      "src": "~/Documents/git/districts-jobs/pull-demographics",
+      "out": "~/spec-graphs/districts-jobs/pull-demographics",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 50,
+        "grounded": 9,
+        "ungrounded": 0,
+        "proven": 9,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 0,
+        "condition_mismatches": 1,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/pull-test-results",
+      "src": "~/Documents/git/districts-jobs/pull-test-results",
+      "out": "~/spec-graphs/districts-jobs/pull-test-results",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 276,
+        "grounded": 42,
+        "ungrounded": 2,
+        "proven": 41,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 1,
+        "condition_mismatches": 1,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/repoman",
+      "src": "~/Documents/git/districts-jobs/repoman",
+      "out": "~/spec-graphs/districts-jobs/repoman",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 35,
+        "grounded": 7,
+        "ungrounded": 0,
+        "proven": 6,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 0,
+        "condition_mismatches": 1,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/roster",
+      "src": "~/Documents/git/districts-jobs/roster",
+      "out": "~/spec-graphs/districts-jobs/roster",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 1022,
+        "grounded": 122,
+        "ungrounded": 4,
+        "proven": 115,
+        "partial_domains": 1,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 3,
+        "condition_mismatches": 2,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/rosterjob-updates",
+      "src": "~/Documents/git/districts-jobs/rosterjob-updates",
+      "out": "~/spec-graphs/districts-jobs/rosterjob-updates",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 53,
+        "grounded": 18,
+        "ungrounded": 0,
+        "proven": 18,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 0,
+        "condition_mismatches": 2,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/safelister",
+      "src": "~/Documents/git/districts-jobs/safelister",
+      "out": "~/spec-graphs/districts-jobs/safelister",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 44,
+        "grounded": 6,
+        "ungrounded": 0,
+        "proven": 6,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 0,
+        "condition_mismatches": 0,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/signer",
+      "src": "~/Documents/git/districts-jobs/signer",
+      "out": "~/spec-graphs/districts-jobs/signer",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 7,
+        "grounded": 0,
+        "ungrounded": 0,
+        "proven": 0,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 0,
+        "condition_mismatches": 0,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/teller",
+      "src": "~/Documents/git/districts-jobs/teller",
+      "out": "~/spec-graphs/districts-jobs/teller",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 15,
+        "grounded": 3,
+        "ungrounded": 0,
+        "proven": 3,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 0,
+        "condition_mismatches": 1,
+        "map_failed": 0,
+        "reduce_failed": 0
+      }
+    },
+    {
+      "name": "districts-jobs/yearend",
+      "src": "~/Documents/git/districts-jobs/yearend",
+      "out": "~/spec-graphs/districts-jobs/yearend",
+      "ref_roots": {
+        "pkg": "~/Documents/git/districts-jobs/pkg"
+      },
+      "lang": "en",
+      "commit": "8de2fcca628bbc6ceacaca7ac45e80ebc890bc47",
+      "baseline": {
+        "rules": 111,
+        "grounded": 14,
+        "ungrounded": 0,
+        "proven": 13,
+        "partial_domains": 0,
+        "violations": 0,
+        "drifted": 0,
+        "ears_issues": 0,
+        "nfr_targets": 0,
+        "condition_mismatches": 1,
+        "map_failed": 0,
+        "reduce_failed": 0
       }
     }
   ]

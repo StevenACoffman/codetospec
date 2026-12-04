@@ -85,9 +85,13 @@ type frontmatter struct {
 	Quality    string `yaml:"quality_attribute,omitempty"`
 	Rule       string `yaml:"codetospec_rule"`
 	Crosscheck string `yaml:"codetospec_crosscheck,omitempty"`
-	Criteria   string `yaml:"codetospec_criteria,omitempty"`  // CriteriaFromRequirement
-	Threshold  string `yaml:"codetospec_threshold,omitempty"` // NFR: ThresholdStated, Set or Unknown
-	Target     string `yaml:"codetospec_target,omitempty"`    // NFR, ThresholdSet: the nfrtarget.Kind
+	// Priority is the MoSCoW tier a person ranked the rule in
+	// (priorities.yaml), "" when unranked: Quire's FRs and NFRs carry no
+	// priority, and every one is an equal "shall" without it.
+	Priority  string `yaml:"codetospec_priority,omitempty"`
+	Criteria  string `yaml:"codetospec_criteria,omitempty"`  // CriteriaFromRequirement
+	Threshold string `yaml:"codetospec_threshold,omitempty"` // NFR: ThresholdStated, Set or Unknown
+	Target    string `yaml:"codetospec_target,omitempty"`    // NFR, ThresholdSet: the nfrtarget.Kind
 	// Question names, for an NFR, the question asking for its target, or,
 	// when the code changed since a person set it, the one asking whether
 	// it still holds.
@@ -346,6 +350,7 @@ func baseFrontmatter(id, kind string, rule *graph.Node) frontmatter {
 		Type:       kind,
 		Rule:       rule.ID,
 		Crosscheck: rule.Extra["crosscheck"],
+		Priority:   rule.Extra[graph.ExtraPriority],
 		NonClaims:  graph.RuleNonClaims(rule.Body),
 	}
 	if attribute := rule.Extra[graph.ExtraQualityAttribute]; quality.IsAttribute(attribute) {

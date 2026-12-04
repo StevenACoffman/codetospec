@@ -193,6 +193,11 @@ holds the rest.
 - [ ] Concept evidence from endpoints (recommendation 12): rules reached
       by the journeys of an endpoint whose type the model owns. Today
       only `touches` edges and condition variables place a rule.
+  - Measured (2026-12-03, `docs/verification/concept-signals-2026-12-03.md`):
+    entity resolvers' journeys reach 2–9 % of business rules, 85–100 % of
+    them from one type; 3–37 per service would gain evidence they lack.
+    Waits for a confirmed model matching the API types (none matches
+    assignments' entities today).
 - [ ] Declared vs computed (recommendation 16): let a person declare the
       concept of a file or a rule, and ask when the computed one
       disagrees. No place to declare it yet (modelith has none).
@@ -207,35 +212,69 @@ holds the rest.
       nothing reports it. Method: REVV's near-synonym detection over the
       rules' `touches` and condition variables (IMPROVEMENTS #17), as a
       question kind.
-- [ ] Termhood for concept proposals (IMPROVEMENTS #17): score
+  - Measured (2026-12-03, `concept-signals-2026-12-03.md`): domain names
+    equal without plurals and hyphens give 12 groups over 977 domains,
+    each one concept under two names (`content-assignment(s)` and three
+    more in assignments). Decide what a person does with one (rename a
+    package, merge the output's domains) before a question kind.
+- [x] Termhood for concept proposals (IMPROVEMENTS #17): score
       identifiers by how specific they are to this repository against
       every graph under `~/spec-graphs` (C-value, weirdness), so
       `domainmodel.ConceptsFile` proposes domain entities, not
       infrastructure. Measure on the assignments proposal the pilot
       reviews.
+  - Decided (2026-12-03, `concept-signals-2026-12-03.md`): not built.
+    Weirdness scores all 30 entities of the assignments proposal as
+    specific to it, and the few low scorers elsewhere are domain types:
+    proposals built from tables and owned API types hold no
+    infrastructure to filter.
 - [ ] Audit facet (recommendation 5): change events and audit trails
       have no structural signal yet; only `access` is a facet.
+  - Measured (2026-12-03, `concept-signals-2026-12-03.md`): rules touching
+    an audit-like entity (`…ChangeEvent`, `…AuditLog`): 95 in districts
+    (61 already security), 61 in assignments, 43 in users. The entity is
+    told by its name; the facet needs a person's list of audit entities
+    (a model attribute) instead.
 - [ ] Boundary error handling as platform (recommendation 6): the 70
       subject → technical disagreements of
       `nature-by-evidence-2026-11-04.md` are mostly "IF retrieving X
       fails" inside business flows; find a structural signal (EARS
       `if` trigger + responses that only propagate or log) before
       deciding.
-- [ ] Cruft (recommendation 21): deprecated API types are only named in
+  - Measured (2026-12-03, `concept-signals-2026-12-03.md`): that shape
+    also catches domain preconditions (about 4 of 12 sampled are
+    boundary handling). Narrowed to an `if` naming a failing call, 30
+    rules in assignments and 44 in districts, 20 of 20 sampled right; but
+    it reads the clause's words, which nature evidence excludes. Next:
+    the Go extractor marks the cited code's error-return branches.
+- [x] Cruft (recommendation 21): deprecated API types are only named in
       the proposal's description; make them, and conditions on
       hard-coded ids or flags, "still needed?" questions. One-off `cmd/`
       commands: next item.
+  - Done (2026-12-03, `concept-signals-2026-12-03.md`): a `still_needed`
+    question per deprecated API type (coaches' two). Conditions on
+    hard-coded ids or flags: none found; the names match access checks
+    and age gates instead, so not built.
 - [ ] Ask "still needed?" about one-off `cmd/` commands (`DOMAIN_PLAN.md`
       recommendation 21): backfills, purges, seeds (`CLASS-15005-purge`,
       `dist-4399-backfill`). Telling a one-off command from a lasting one
       (`validate`, `rosterutil`) needs a convention the code does not
       state; decide one first.
 - [ ] Ownership from code paths (recommendation 10): delete and archive
-      paths, and `ALTER TABLE … REFERENCES` (not read by the Go
-      extractor's `sql.go`).
+      paths. (`ALTER TABLE … REFERENCES` is read by the Go extractor's
+      `sql.go`, foreign keys added by constraint or by column; tested
+      2026-12-03.)
+  - Measured (2026-12-03, `concept-signals-2026-12-03.md`): assignments'
+    `broker/delete.go` deletes an assignment's children then it in one
+    transaction, which repeats its `NOT NULL` foreign keys. Next: measure
+    Datastore kinds' delete paths, where keys are links, not ownership.
 - [ ] Lifecycle as a concept or facet (recommendation 11): 232
       assignments rules in 30 domains mention due, archived, scheduled,
       draft.
+  - Measured (2026-12-03, `concept-signals-2026-12-03.md`): a structural
+    signal, a condition on a lifecycle field (`IsArchived`, `DueDate`…;
+    `StatusCode` left out): 122 rules in 26 domains in assignments, 95 in
+    districts. Waits for a person to choose concept or facet.
 - [ ] Layers by spread across concepts (recommendation 14), split/merge
       by measured distribution (18), per-service bounds (20), thin
       services (22), roles in modelith `actor` from guards (24): need a
@@ -466,7 +505,7 @@ holds the rest.
     reduce failures but ai-guide's known chunk; rules +0.4–2.1 %,
     `condition_mismatches` down on users (−78), assignments and coaches;
     admin's `testutil` rule gone.
-- [ ] Fix what checking admin's role rules against their code found
+- [x] Fix what checking admin's role rules against their code found
       (2026-11-05): findings, recommendations and the step-by-step plan
       are in `FIX.md`. The 46 role rules are exact, but `--exclude` doesn't
       reach extractor rule facts (a `testutil` role and domain leaked in),
@@ -486,6 +525,11 @@ holds the rest.
     `~/spec-graphs/admin` itself waits for the remap). R5 done
     (2026-11-08: admin's `adopted.facts.json`, FIX.md step 6). Open: R6,
     deferred until the concept regrouping is measured.
+  - R6 done (2026-12-03): a rule fact's `entities` (`extract.AttrEntities`)
+    become `touches` edges; the role rules name `UserPermissions`. On a
+    rerun of admin (no LLM call), all 46 role rules touch it and get
+    `nature_by_evidence: business` (none had evidence). Placing them
+    waits for a confirmed model with that entity.
 - [x] Enforce the `AGENTS.md` architecture rules that exist only as prose.
       Each failure should name the rule and the repair.
   - "`internal/atomicfs` is the only writer of output" (`AGENTS.md:239-241`):
@@ -553,6 +597,99 @@ holds the rest.
     on today's code. Left: SQL tables name no Go type, so Postgres
     state is not covered; a pilot with a service's owners, to learn how
     many proposals a person accepts.
+- [x] Keep a domain's unclustered candidates when a merge-mode reduce
+      fails. `reduceDomain` adds the candidates no cluster holds only
+      when the model's part succeeded (`if !out.Failed`,
+      `internal/reducer/reducer.go:234`), so one rejected cluster drops
+      the whole domain: ai-guide's `trace` lost all 78 rules from 114
+      candidates on the 2026-12-01 remap
+      (`docs/verification/remap-2026-12-01.md`).
+  - Keep the as-is rules, record the failure, and leave the domain
+    `partial` with its `reduce-failed` gap, so the domain keeps a node.
+  - Decide whether the failed clusters' candidates stay out (today's
+    gap) or go in unmerged (near-duplicates a person sees).
+  - A cached failed reduce is reused until its file is removed. Decide
+    whether a failure should be retried on the next run instead: both
+    failures of 2026-12-01 succeeded on a plain retry (2026-12-03).
+  - Done (2026-12-03): the unclustered candidates are kept, the domain is
+    `partial`; the failed clusters stay out (merged as is, they would be
+    the near-duplicates the reduce removes); a cached failure is retried
+    on the next run.
+- [x] Make the corpus see a failed map chunk or reduce domain. Its
+      `partial_domains` counts domain nodes marked `coverage: partial`,
+      and a domain whose only reduce failed has no node: `trace`'s loss
+      left the baseline at 2 while ai-guide's rule total rose. The
+      output's `questions.json` holds a `coverage_gap` question for it
+      (`reduce-failed`), but the corpus builds its questions from the
+      nodes alone (`internal/corpus/corpus.go:109`). Count the coverage
+      gaps by reason instead, as a baseline that must not grow.
+      ai-guide's `partial_domains` was 2 with `trace` failed and 2
+      after its retry.
+  - Done (2026-12-03): `map_failed` and `reduce_failed`, counted from
+    `questions.json` (`render.LoadQuestions`); ai-guide's baseline holds
+    its one failed chunk.
+- [x] Explain the grounded and proven drops of the 2026-12-01 remap:
+      grounded 4,431 → 4,347 and proven 4,312 → 4,202 while rules rose
+      2.0 %, mostly assignments (434 → 401) and districts (714 → 682).
+      Split them into rules kept by `MatchRules` whose grounding
+      changed, and removed or added rules; then check whether the
+      nature shift below accounts for them.
+  - Measured (2026-12-03, `docs/verification/grounding-drop-2026-12-03.md`):
+    kept rules lost almost no grounding; the drop is turnover, new rules
+    stating fewer values, plus extractor rules lost. webapp's secret
+    rotation (`GetCandidates`, two calls down) hid every authenticator
+    from the webapp extractor: fixed, 35 guard rules back on the next
+    run. The nature shift would raise grounding, not lower it; why new
+    rules state fewer values is left open.
+- [x] Detect a shift behind the model id at every remap. On 2026-12-01,
+      replies a month apart, with the same `gemini-3.8-flash` and the same
+      prompt key, called 20 % fewer pkg rules business; replies mapped
+      the same day moved 0.6 % (`docs/verification/remap-2026-12-01.md`).
+      Each output now mixes the two labelings, so nature-based counts
+      move with how much of its code changed.
+  - Have `scripts/remapcheck.py` compare the fresh variance run with the
+    previous remap's fresh run, and report the reply dates in each
+    output's map cache, so the mix is visible.
+  - Check whether the provider offers a dated version of the model to
+    pin; otherwise decide whether a remap re-maps cached replies older
+    than a date (the cost of a full map per output).
+  - Done (2026-12-03): remapcheck.py's section 3 compares B with the
+    previous fresh run (`--previous`, which remap.sh keeps), section 4
+    splits A's replies by date (it reproduces the remap's +0.6 % and
+    −20.3 %). No dated `gemini-3.8-flash` exists to pin (the provider's
+    model list, 2026-12-03). Left: whether to re-map old replies.
+- [x] Make `scripts/remap.sh` safe to resume on a later day. The default
+      snapshot name takes the day the script starts, so a resume the
+      next day snapshots the half-remapped outputs as the "before" (the
+      2026-12-01 remap was resumed with `SNAPSHOT=` set by hand). Reuse
+      an existing snapshot of this remap, for instance one recorded by
+      the first run, and say so.
+  - Done (2026-12-03): `<GRAPHS>.remap` keeps the start date and snapshot
+    until the remap is done; a resume reuses them, another `SNAPSHOT` is
+    an error. Found too: nothing made the variance run fresh; a new
+    remap now moves the last one to `<VARIANCE_DIR>.previous`.
+- [x] Keep `scripts/remap.sh`'s log in a file. Throttle pauses, retries
+      and failures log at WARN to the terminal only, so the 2026-12-01
+      remap recorded none of them. Also print a summary of failed map
+      chunks and reduce domains at the end, before the corpus diff.
+  - Done (2026-12-03): `LOG`, `<VARIANCE_DIR>/../remap-<start>.log`, and
+    `scripts/remapfailures.py` after the corpus diff, with the cache file
+    to remove for a failed chunk.
+- [x] Add districts-jobs to the corpus. It has no entry, so its 22
+      modules are compared with the snapshot only by hand; on the
+      2026-12-01 remap, `drift` was run on each module separately.
+  - Done (2026-12-03): one entry per module (22), 5,174 rules, no
+    violation or drift; the corpus runs in about 25 s.
+- [x] Fix ai-guide's map chunk that has failed at three remaps
+      (`teacher_tools/eval/smart_goal_writer_eval.go:23-88`): after two
+      corrections, an EARS action still isn't the opening words of its
+      text. Read the rejected reply before deciding between the prompt
+      and the check.
+  - Done (2026-12-03): the check was wrong. The action "map the overall
+    goal to title" opens its text but is followed by a comma, and
+    `opensWith` took only a space as a word's end; now `,;:` end it too.
+    The chunk stays failed in ai-guide's cache until its file is removed
+    (`scripts/remapfailures.py` names it).
 
 ## Measurement Against Outside Data (`nlp4re-tools.md`)
 
@@ -927,7 +1064,7 @@ measurement.
       crosscheck and quality evals at a lower reasoning effort or a
       cheaper model, under AGENTS.md's adoption criterion (balanced
       accuracy no lower, no more false alarms, no more flips).
-- [ ] Let a person rank requirements for an MVP. Every rule is an equal
+- [x] Let a person rank requirements for an MVP. Every rule is an equal
       "shall" today: neither the Quire nor the Kiro export carries a
       priority, and Planguage's `must`/`plan` in `targets.yaml` are two
       levels within one NFR, not a ranking between requirements.
@@ -939,6 +1076,12 @@ measurement.
       for, never written by codetospec; a malformed entry stops the run
       before any LLM call. The exports carry it, and the README counts
       rules per tier and lists the unranked.
+  - Done (2026-12-03): `internal/priority` (`tier`, optional `reason`,
+    `digest`); frontmatter `priority`, and `priority_stale` with a
+    `stale_priority` question when the code changed; Quire
+    `codetospec_priority`, Kiro's trace comment. The README names the five
+    domains with the most unranked rules rather than listing thousands,
+    and says nothing until a rule is ranked.
 - [ ] Draft tiers from evidence to speed that ranking. A suggested core
       from what the graph already holds: exposed by an endpoint
       (`exposed_by`, journeys), reached by a test (`tests`, `executed`),

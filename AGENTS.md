@@ -23,15 +23,24 @@ scripts/remap.sh                               # remap every ~/spec-graphs outpu
   by design (nolintlint requires the reason).
 - `make corpus` (`internal/corpus`, tag `corpus`) replays grounding, verify
   and drift on the graphs of `internal/corpus/testdata/corpus.json` (local
-  outputs under `~/spec-graphs`) and fails if a count gets worse; an entry
-  that is missing or whose source has left the recorded commit is skipped.
+  outputs under `~/spec-graphs`: webapp's services and districts-jobs'
+  modules) and fails if a count gets worse, the failed map chunks and
+  reduce domains of `questions.json` included (a failed domain may have
+  no node to be `partial`); an entry
+  that is missing, whose source has left the recorded commit, or whose
+  source has uncommitted changes is skipped (also when re-recording).
   `CODETOSPEC_CORPUS_UPDATE=1` re-records the baselines (after review).
   A full remap goes through `scripts/remap.sh`: snapshot, pkg twice
   (run-to-run variance, `scripts/remapcheck.py`), services,
   districts-jobs, then the baselines re-recorded and their diff shown;
   it refuses a dirty tree, a checkout not on master or main
   (`ALLOW_BRANCH=1` overrides), and a checkout that moves during the
-  run (checked before each step).
+  run (checked before each step). `<GRAPHS>.remap` keeps a remap's start
+  date and snapshot until it is done, so a resume on another day is the
+  same remap; a new remap moves the last variance run to
+  `<VARIANCE_DIR>.previous` (fresh run, and the model-shift comparison);
+  the log goes to `remap-<start>.log`; `scripts/remapfailures.py` names
+  the failures to retry.
 - **Rebuild `bin/codetospec` after any code change before running it** —
   a stale binary silently produces a wrong run (it has happened).
 - CGO required (tree-sitter): `CGO_ENABLED=1`, C toolchain required.
@@ -434,6 +443,13 @@ Pipeline: `extract → chunk → map → reduce → crosscheck(+repair) → qual
   closes) and `target`; another digest → `target_stale` →
   `stale_target` question. A target with no NFR of its id is counted in
   the README, never an error. `export` passes the file to `quire.Export`.
+- `internal/priority` — a person's MoSCoW ranking: `<out>/priorities.yaml`
+  (never written), keyed by rule id, `tier` (a `Tier`, validated at
+  load), optional `reason`, `digest`; same shape as nfrtarget's (two
+  copies of the loader, not a shared one). `Annotate` (in `judge`) sets
+  `priority`, and `priority_stale` → `stale_priority` question; Quire
+  `codetospec_priority`, Kiro's trace comment; README line only once a
+  rule is ranked.
 - `internal/anarch` — `export --format anarch` (`--anarch` the target's
   model): `anarch-proposals.json`, architecture rules proposed to
   anarch-lint in its proposals format (pinned in the package doc,
@@ -479,7 +495,7 @@ Pipeline: `extract → chunk → map → reduce → crosscheck(+repair) → qual
   one item per action ("log an error and return X" = two; measured before:
   ~26 % of rules wrote several as one,
   `docs/verification/ears-lint-go-2026-10-28.md`): the action = first
-  words of the text, required from the model, kept next to the sentence
+  words of the text (a word ends at a space or `,;:`), required from the model, kept next to the sentence
   (`ears_actions`) because the boundary cannot be read back from a
   sentence; `graph.RuleComponents` reads it all back, an action that an
   edit no longer puts first becomes unknown): the map and the reduce write
@@ -553,7 +569,8 @@ Pipeline: `extract → chunk → map → reduce → crosscheck(+repair) → qual
   without a question is counted. The render does not know the ids
   (`Ledger.ResolvedRule`, `ResolvedGap`, `ResolvedDivergence`,
   `ResolvedLink`). `List` takes a `Findings` (nodes, gaps, divergent
-  pairs, column links). `column_link` (`extract.ColumnLinks`, pure over
+  pairs, column links, deprecated API types: a `still_needed` question
+  each, `extract.DeprecatedAPITypes`, id without digest). `column_link` (`extract.ColumnLinks`, pure over
   table facts): a column outside its table's keys named as the single
   column of a foreign key another table declares, "T.c → U", never
   asserted; listed under the README's model files; id without digest.
@@ -842,7 +859,8 @@ to the LLM.
 `rule` and `domain` facts (contract: constants of `internal/extract`): an
 extractor can provide deterministic rules (validated by
 `graph.ValidateRuleFacts`, rendered `extracted_by` + `crosscheck: mechanical`,
-listed to the map as `MECHANICAL_RULES`) and domains by line range
+listed to the map as `MECHANICAL_RULES`, its `entities` (table names)
+becoming `touches` edges, a name no table has none) and domains by line range
 (`extract.DomainHints`, taking priority over the domain strategy).
 `--exclude` applies to them too: an extractor walks with its own skip
 list, so `pipeline.extract` drops a rule or domain fact citing a path the
@@ -885,7 +903,10 @@ repository-specific code in the core: all webapp knowledge lives in
   only what the run still allows (`mapper.KeepAllowed`; an unlisted
   actor becomes the system), otherwise a deleted entity left a dangling
   `touches` edge that verify refused (users remap, 2026-12-02).
-- `reduce/<domain>.json` — reused if the hash of the candidates (`candidates_hash`) matches.
+- `reduce/<domain>.json` — reused if the hash of the candidates (`candidates_hash`) matches,
+  unless it failed: a failed reduce is retried on the next run. In merge
+  mode a failed output still holds the unclustered candidates, so the
+  domain keeps a node, `partial` with its `reduce-failed` gap.
 - `crosscheck/<ruleID>.json` — key = hash (prompt key + rule + cited lines).
 - `acceptance/<ruleID>.json` — key = hash of the model and the whole
   conversation (prompt templates, rule, condition, cited code, tests); the

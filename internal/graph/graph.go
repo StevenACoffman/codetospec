@@ -211,7 +211,22 @@ func EntityID(f *extract.Fact) string {
 	if name == "" {
 		name = strings.TrimPrefix(f.ID, "table.")
 	}
-	return "entity." + extract.Slugify(name)
+	return entityIDOf(name)
+}
+
+// entityIDOf is the node id of the entity of a table named name, the one
+// spelling of an entity id.
+func entityIDOf(name string) string { return "entity." + extract.Slugify(name) }
+
+// entityIDs are the ids of the entity nodes facts' tables make.
+func entityIDs(facts []extract.Fact) map[string]bool {
+	ids := map[string]bool{}
+	for i := range facts {
+		if facts[i].Kind == "table" {
+			ids[EntityID(&facts[i])] = true
+		}
+	}
+	return ids
 }
 
 // rootPathSlug names the path "/" in an endpoint id, which would
@@ -264,7 +279,7 @@ func entityNodes(facts []extract.Fact, text *locale.Text) []Node {
 			body.WriteString(description + "\n\n")
 		}
 		body.WriteString(text.Columns + "\n")
-		for _, col := range splitColumns(f.Attrs["columns"]) {
+		for _, col := range splitList(f.Attrs["columns"]) {
 			body.WriteString("- `" + col + "`\n")
 		}
 		nodes = append(nodes, Node{
@@ -279,14 +294,16 @@ func entityNodes(facts []extract.Fact, text *locale.Text) []Node {
 	return nodes
 }
 
-func splitColumns(columns string) []string {
-	var cols []string
-	for c := range strings.SplitSeq(columns, ",") {
-		if c = strings.TrimSpace(c); c != "" {
-			cols = append(cols, c)
+// splitList splits a comma-separated attribute (a table's columns, a
+// rule fact's entities) into its trimmed, non-empty items.
+func splitList(list string) []string {
+	var items []string
+	for item := range strings.SplitSeq(list, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			items = append(items, item)
 		}
 	}
-	return cols
+	return items
 }
 
 // endpointDraft collects the route facts sharing one endpoint id.
@@ -369,11 +386,13 @@ func ruleAndDomainNodes(
 		}
 		return drafts[domain]
 	}
-	routes := routesByID(facts)
+	routes, entities := routesByID(facts), entityIDs(facts)
 
 	var llmRules, mechanical []Node
 	for _, out := range reduced {
-		if out.Failed || len(out.Rules) == 0 {
+		// A failed output may still hold rules (a merge-mode reduce keeps
+		// its unclustered candidates); its gap is recorded apart.
+		if len(out.Rules) == 0 {
 			continue
 		}
 		draft(out.Domain).summary = out.DomainSummary
@@ -387,7 +406,7 @@ func ruleAndDomainNodes(
 			continue
 		}
 		id := "rule." + f.Attrs[extract.AttrDomain] + "." + f.Attrs[extract.AttrSlug]
-		mechanical = append(mechanical, mechanicalRuleNode(f, id, routes, text))
+		mechanical = append(mechanical, mechanicalRuleNode(f, id, routes, entities, text))
 	}
 	llmRules, mechanical = assignRuleIDs(llmRules, mechanical, prior)
 	for _, n := range slices.Concat(llmRules, mechanical) {

@@ -236,6 +236,13 @@ const (
 	AttrValue      = "value"
 	AttrRoute      = "route"
 	AttrCondition  = "condition" // a rule's condition (see KindRule)
+	// AttrEntities, on a rule fact, names the tables or kinds the rule
+	// governs, as their table facts' names, comma-separated: each becomes a
+	// touches edge, as the entities of a reduced rule do, so concept
+	// placement can read it. A name no table fact has gets no edge: the
+	// tables may come from another extractor, whose absence must not cost
+	// the rule.
+	AttrEntities = "entities"
 	// AttrChecks, on an access rule fact, names the checks its guard calls
 	// (KindAccessCheck names), sorted and comma-separated, or "open" or
 	// "todo" for a marker that calls none. AttrCheckArgs lists, as JSON,

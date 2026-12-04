@@ -451,6 +451,25 @@ When the cited code changes, the target is kept, the rule gets
 longer non-functional, is counted in the README; a malformed entry stops
 the run before any LLM call. codetospec never writes the file.
 
+A person ranks requirements for an MVP in `<out>/priorities.yaml`, keyed
+by rule id, with a MoSCoW tier (`must`, `should`, `could`, `wont`), an
+optional reason and the rule's `digest`. codetospec never infers a
+priority: the code doesn't record one, and the exports' "shall" is
+conformance, not priority.
+
+```yaml
+rule.billing.invoice-latency:
+  tier: must
+  reason: the invoice page times out without it
+  digest: 3f2a9c01d4e5b6a7
+```
+
+The rule gets `priority`; Quire exports `codetospec_priority`, Kiro the
+trace comment. The README counts the rules per tier and names the domains
+with the most unranked ones. When the cited code changes, the tier is
+kept with `priority_stale` and a `stale_priority` question. A malformed
+entry stops the run before any LLM call.
+
 `export --format kiro` writes one [Kiro](https://kiro.dev) spec per
 domain, `<dir>/.kiro/specs/<domain>/`: `requirements.md` (Introduction
 from the domain summary, a Glossary of the system and the actors the rules
@@ -794,6 +813,7 @@ descriptions, not quality scores.
 ├── questions.json    # findings to review, with their ids
 ├── resolutions.yaml  # yours: answers to questions (never written by codetospec)
 ├── targets.yaml      # yours: NFR targets by rule id (never written by codetospec)
+├── priorities.yaml   # yours: MoSCoW tiers by rule id (never written by codetospec)
 └── nodes/
     ├── domains/<slug>.md
     ├── entities/<slug>.md

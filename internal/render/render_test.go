@@ -22,6 +22,7 @@ import (
 	"github.com/StevenACoffman/codetospec/internal/graph"
 	"github.com/StevenACoffman/codetospec/internal/locale"
 	"github.com/StevenACoffman/codetospec/internal/position"
+	"github.com/StevenACoffman/codetospec/internal/priority"
 	"github.com/StevenACoffman/codetospec/internal/questions"
 	"github.com/StevenACoffman/codetospec/internal/render"
 )
@@ -998,5 +999,73 @@ func TestActorsRoundTrip(t *testing.T) {
 	}
 	if none, noneErr := render.LoadActors(t.TempDir()); noneErr != nil || len(none) != 0 {
 		t.Errorf("no graph: %v, %v", none, noneErr)
+	}
+}
+
+// TestLoadQuestions: what Write puts in questions.json reads back, a
+// coverage gap with the detail the corpus counts by reason; a missing
+// file is an error, never an empty ledger.
+func TestLoadQuestions(t *testing.T) {
+	outDir := t.TempDir()
+	gap := graph.CoverageGap{Domain: "trace", Reason: graph.GapReduceFailed}
+	if err := render.Write(
+		outDir,
+		nil,
+		&render.Meta{CoverageGaps: []graph.CoverageGap{gap}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	ledger, err := render.LoadQuestions(outDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ledger.Questions) != 1 || ledger.Questions[0].Kind != questions.KindCoverageGap ||
+		graph.GapReasonOf(ledger.Questions[0].Detail) != graph.GapReduceFailed {
+		t.Errorf("questions = %+v, want the reduce-failed gap", ledger.Questions)
+	}
+	if _, missing := render.LoadQuestions(t.TempDir()); missing == nil {
+		t.Error("LoadQuestions of an output without questions.json: no error")
+	}
+}
+
+// TestPriorities: a malformed priorities.yaml stops LoadPrior; a ranked
+// rule makes the README count the tiers and the unranked rules by domain,
+// and an unranked output's README says nothing of priorities.
+func TestPriorities(t *testing.T) {
+	outDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outDir, priority.File),
+		[]byte("rule.billing.x:\n  tier: p0\n  digest: d1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := render.LoadPrior(outDir); err == nil || !strings.Contains(err.Error(), "p0") {
+		t.Errorf("LoadPrior of a malformed priorities.yaml: %v, want the tier named", err)
+	}
+
+	readme := func(nodes []graph.Node) string {
+		t.Helper()
+		dir := t.TempDir()
+		if err := render.Write(dir, nodes, new(testMeta())); err != nil {
+			t.Fatal(err)
+		}
+		data, err := fs.ReadFile(os.DirFS(dir), "README.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	const line = "- Priorities (`priorities.yaml`): "
+	if got := readme(testNodesIn("en")); strings.Contains(got, line) {
+		t.Errorf("unranked README mentions priorities:\n%s", got)
+	}
+	ranked := testNodesIn("en")
+	for i := range ranked {
+		if ranked[i].Type == graph.TypeRule {
+			ranked[i].Extra = maps.Clone(ranked[i].Extra)
+			ranked[i].Extra[graph.ExtraPriority] = "must"
+			break
+		}
+	}
+	if got := readme(ranked); !strings.Contains(got, line+"1 must, 0 should, 0 could, 0 won't;") {
+		t.Errorf("README lacks the priorities line:\n%s", got)
 	}
 }

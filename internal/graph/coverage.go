@@ -55,6 +55,14 @@ func (g CoverageGap) String() string {
 	return string(g.Reason) + " " + where
 }
 
+// GapReasonOf is the reason of a gap as String writes it:
+// "map-failed a.go:1-40" → GapMapFailed. The text is a coverage_gap
+// question's detail, as an output's questions.json keeps it.
+func GapReasonOf(s string) GapReason {
+	reason, _, _ := strings.Cut(s, " ")
+	return GapReason(reason)
+}
+
 // SortGaps returns gaps ordered by domain, reason, path and lines, the
 // order every rendering of them uses.
 func SortGaps(gaps []CoverageGap) []CoverageGap {
@@ -73,8 +81,8 @@ func SortGaps(gaps []CoverageGap) []CoverageGap {
 // domain; complete otherwise. The input nodes are not modified.
 //
 // Ensures: only domain nodes differ from the input; a gap whose domain has
-// no node (a failed reduce with no extractor rule) changes nothing here,
-// the output README still lists it.
+// no node (a failed reduce that kept no rule, and no extractor rule)
+// changes nothing here; the output README still lists it.
 func AnnotateCoverage(nodes []Node, gaps []CoverageGap) []Node {
 	byDomain := make(map[string][]string)
 	for _, g := range SortGaps(gaps) {

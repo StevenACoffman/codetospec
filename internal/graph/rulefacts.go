@@ -186,6 +186,15 @@ const (
 	ExtraTargetStale = "target_stale"
 )
 
+// ExtraPriority is the frontmatter key of the MoSCoW tier a person ranked
+// a rule in, and ExtraPriorityStale that of the digest of the code it was
+// ranked for, when the rule's cited code has changed since (see package
+// priority).
+const (
+	ExtraPriority      = "priority"
+	ExtraPriorityStale = "priority_stale"
+)
+
 // Frontmatter keys of the tests reaching a rule's cited code (see
 // testreach.Annotate): how many, the depth of the nearest (1 when it uses
 // the cited definition itself) and the nearest few, as "path#TestName".
@@ -285,18 +294,29 @@ func routesByID(facts []extract.Fact) map[string]*extract.Fact {
 }
 
 // mechanicalRuleNode turns a valid rule fact into a rule node; id is its
-// final, collision-free node id, and routes resolves its optional route.
+// final, collision-free node id, routes resolves its optional route and
+// entities are the entity node ids its AttrEntities may name.
 func mechanicalRuleNode(
 	f *extract.Fact,
 	id string,
 	routes map[string]*extract.Fact,
+	entities map[string]bool,
 	text *locale.Text,
 ) Node {
 	edges := []Edge{{Type: EdgeBelongsTo, To: "domain." + f.Attrs[extract.AttrDomain]}}
 	if route := routes[f.Attrs[extract.AttrRoute]]; route != nil {
 		edges = append(edges, Edge{Type: EdgeExposedBy, To: EndpointID(route)})
-		sortEdges(edges)
 	}
+	var touched []string
+	for _, name := range splitList(f.Attrs[extract.AttrEntities]) {
+		if to := entityIDOf(name); entities[to] {
+			touched = append(touched, to)
+		}
+	}
+	for _, to := range dedupSorted(touched) {
+		edges = append(edges, Edge{Type: EdgeTouches, To: to})
+	}
+	sortEdges(edges)
 	return Node{
 		ID:      id,
 		Type:    TypeRule,

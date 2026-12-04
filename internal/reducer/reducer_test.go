@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -72,6 +73,10 @@ func newReducer(t *testing.T, chat llm.Chatter) *reducer.Reducer {
 		Endpoints: []string{"endpoint.post-api-activate"},
 	}
 }
+
+// invalidReduceReply fails validation at every round: a slug no repair
+// makes valid and no rule content.
+const invalidReduceReply = `{"domain_summary": "x", "rules": [{"slug": "INVALID SLUG"}]}`
 
 const validReduceReply = `{"domain_summary": "Facturation.", "rules": [{"slug": "prorata-activation",
 "title": "Prorata", "ears": {"when": "x", "shall": [{"text": "y", "action": "y"}]},
@@ -144,7 +149,7 @@ func TestReduceDoubleFailureMarksDomainFailed(t *testing.T) {
 	calls := 0
 	r := newReducer(t, chatFunc(func(context.Context, []llm.Message) (string, llm.Usage, error) {
 		calls++
-		return `{"domain_summary": "x", "rules": [{"slug": "INVALID SLUG"}]}`, llm.Usage{}, nil
+		return invalidReduceReply, llm.Usage{}, nil
 	}))
 
 	outputs, err := r.Run(context.Background(), candidates())
@@ -676,5 +681,54 @@ func TestReduceCacheKeyedByMode(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("switching to merge mode made %d calls, want 1 (cache keyed by mode)", calls)
+	}
+}
+
+// TestReduceMergeFailureKeepsUnclustered: in merge mode, a cluster the
+// model fails on is a gap, but the candidates no cluster holds are kept:
+// one rejected cluster dropped ai-guide's whole trace domain
+// (remap 2026-12-01).
+func TestReduceMergeFailureKeepsUnclustered(t *testing.T) {
+	r := newReducer(t, chatFunc(func(context.Context, []llm.Message) (string, llm.Usage, error) {
+		return invalidReduceReply, llm.Usage{}, nil
+	}))
+	r.Mode = reducer.ModeMerge
+	outputs, err := r.Run(context.Background(), mergeCandidates())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outputs) != 1 || !outputs[0].Failed {
+		t.Fatalf("outputs = %+v, want one failed output", outputs)
+	}
+	var titles []string
+	for i := range outputs[0].Rules {
+		titles = append(titles, outputs[0].Rules[i].Title)
+	}
+	if !slices.Equal(titles, []string{"Refund window"}) {
+		t.Errorf("rules = %q, want only the unclustered candidate", titles)
+	}
+}
+
+// TestReduceRetriesCachedFailure: a failed output in the cache is reduced
+// again on the next run, though its candidates are unchanged.
+func TestReduceRetriesCachedFailure(t *testing.T) {
+	r := newReducer(t, chatFunc(func(context.Context, []llm.Message) (string, llm.Usage, error) {
+		return invalidReduceReply, llm.Usage{}, nil
+	}))
+	if outputs, err := r.Run(context.Background(), candidates()); err != nil || !outputs[0].Failed {
+		t.Fatalf("first run: outputs=%+v err=%v, want a failed output", outputs, err)
+	}
+	calls := 0
+	r.LLM = chatFunc(func(context.Context, []llm.Message) (string, llm.Usage, error) {
+		calls++
+		return validReduceReply, llm.Usage{}, nil
+	})
+	outputs, err := r.Run(context.Background(), candidates())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls == 0 || outputs[0].Failed {
+		t.Errorf("second run: %d calls, failed=%v; want the cached failure retried",
+			calls, outputs[0].Failed)
 	}
 }

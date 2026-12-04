@@ -105,8 +105,9 @@ a model reproduces at high cost and approximately, or not at all:
 - **Request authentication**: also checks, with no
   directive or authorization error, are (1) authenticators — a
   function that returns an error, receives the request (`*http.Request`,
-  `http.Header`) and reads a secret (`ctx.Secrets().Get`, `secrets.Validate`),
-  itself or through a function of its package: the signature of pubsub
+  `http.Header`) and reads a secret (`ctx.Secrets().Get`,
+  `ctx.Secrets().GetCandidates`, `secrets.Validate`), itself or through the
+  functions of its package it calls, at any depth: the signature of pubsub
   messages (`pubsub.DecodeAndValidatePushMsg`, failure `InvalidInput`), read in
   the `pkg/` packages the service imports (webapp's `go.mod`); (2) a
   request value (`r.URL.Query().Get`, `r.Header.Get`, `r.FormValue`)

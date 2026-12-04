@@ -95,6 +95,9 @@ type Meta struct {
 	// ColumnLinks are the columns named like a foreign key elsewhere that
 	// no key declares (extract.ColumnLinks): questions for the models.
 	ColumnLinks []extract.ColumnLink
+	// DeprecatedTypes are the API types the code declares deprecated
+	// (extract.DeprecatedAPITypes): still_needed questions.
+	DeprecatedTypes []string
 	// DomainModel compares the graph with human modelith models; nil when
 	// none was given (--domain-model).
 	DomainModel *domainmodel.Report
@@ -109,6 +112,9 @@ type Meta struct {
 	// UnusedTargets are the rule ids of targets.yaml that no
 	// non-functional rule of the run takes (see nfrtarget.Annotate).
 	UnusedTargets []string
+	// UnusedPriorities are the rule ids of priorities.yaml that no rule of
+	// the run takes (see priority.Annotate).
+	UnusedPriorities []string
 	// Layers compares the rules of each layer of the positional nature
 	// with it (see position.Annotate); nil without a layer mapping.
 	Layers []position.Layer
@@ -140,7 +146,7 @@ func Write(outDir string, nodes []graph.Node, meta *Meta) error {
 	ledger := questions.Apply(
 		questions.List(&questions.Findings{
 			Nodes: nodes, Gaps: meta.CoverageGaps, Pairs: alignedPairs(meta.Alignment),
-			Links: meta.ColumnLinks,
+			Links: meta.ColumnLinks, Deprecated: meta.DeprecatedTypes,
 		}),
 		meta.Resolutions,
 	)
@@ -261,6 +267,8 @@ func frontmatterExtras() []extraField {
 		{key: graph.ExtraQuantity},
 		{key: graph.ExtraTarget},
 		{key: graph.ExtraTargetStale},
+		{key: graph.ExtraPriority},
+		{key: graph.ExtraPriorityStale},
 		{key: "origin"},
 		{key: "confidence"},
 		{key: "crosscheck"},
@@ -638,6 +646,7 @@ func readme(nodes []graph.Node, meta *Meta, ledger *questions.Ledger, text *loca
 	b.WriteString(testedLine(nodes, text))
 	b.WriteString(executedLine(nodes, text))
 	b.WriteString(resolutionsLine(ledger, meta.UnusedTargets, text))
+	b.WriteString(priorityLine(nodes, meta.UnusedPriorities, text))
 	b.WriteString(ungroundedSection(nodes, ledger, text))
 	b.WriteString(gapsSection(meta.CoverageGaps, ledger, text))
 	b.WriteString(splitSection(meta.DomainSplits, text))

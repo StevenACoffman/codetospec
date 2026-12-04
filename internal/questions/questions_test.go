@@ -456,3 +456,48 @@ func TestListColumnLinks(t *testing.T) {
 		t.Error("another link reported resolved")
 	}
 }
+
+// TestListStalePriority: a rule ranked for code that changed since asks
+// whether its tier still holds; a current tier asks nothing.
+func TestListStalePriority(t *testing.T) {
+	cases := map[string]struct {
+		extra map[string]string
+		want  []string
+	}{
+		"unranked": {nil, nil},
+		"ranked":   {map[string]string{graph.ExtraPriority: "must"}, nil},
+		"ranked for other code": {
+			map[string]string{graph.ExtraPriority: "must", graph.ExtraPriorityStale: "d1"},
+			[]string{questions.KindStalePriority + " d1"},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			var got []string
+			for _, q := range questions.List(&questions.Findings{
+				Nodes: []graph.Node{{ID: ruleID, Type: graph.TypeRule, Extra: tc.extra}},
+			}) {
+				got = append(got, q.Kind+" "+q.Detail)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("questions = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestListStillNeeded: each deprecated API type asks whether it is still
+// needed; its id hashes the name only, so it holds while the code moves.
+func TestListStillNeeded(t *testing.T) {
+	list := func() []questions.Question {
+		return questions.List(&questions.Findings{Deprecated: []string{"MobileNavigation"}})
+	}
+	qs := list()
+	if len(qs) != 1 || qs[0].Kind != questions.KindStillNeeded ||
+		qs[0].Subject != "MobileNavigation" {
+		t.Fatalf("questions = %+v, want one still_needed about MobileNavigation", qs)
+	}
+	if again := list(); again[0].ID != qs[0].ID {
+		t.Errorf("id changed between runs: %s, %s", qs[0].ID, again[0].ID)
+	}
+}
